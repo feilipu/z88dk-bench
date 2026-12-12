@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T18:27:19Z","date":"2026-12-12T18:27:19Z","text":"interpbench loads its registers from a volatile zero so no compiler runs vm_run once","tags":["benchmark"],"compilers":[],"v":1}
