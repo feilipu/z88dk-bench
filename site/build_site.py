@@ -34,12 +34,84 @@ def versions(run):
     return {k: v.get("version", "") for k, v in env.get("tools", {}).items()}
 
 
+def pct(x):
+    return f"{(x - 1) * 100:+.1f}%"
+
+
+def gmean(rs):
+    import math
+    return math.exp(sum(math.log(r) for r in rs) / len(rs))
+
+
+def summarise(run, before, events):
+    """What this run changed against the state before it: per measured column the
+    geometric mean change in ticks and bytes over the cells that changed, the biggest
+    movers, cells that started or stopped failing, and the events since the last run."""
+    lines, parts = [], []
+    for col in run["columns"]:
+        old = before.get(col, {})
+        tr, br, up, down, broke, fixed, n = [], [], [], [], [], [], 0
+        for b, cpu, c, size, ticks, status, *_ in run["cells"]:
+            if c != col:
+                continue
+            key = f"{b}|{cpu}"
+            o = old.get(key)
+            new = [size, ticks / 1e6] if status == "OK" else status
+            if o == new:
+                continue
+            n += 1
+            if isinstance(o, list) and isinstance(new, list):
+                if o[0] and size:
+                    br.append(size / o[0])
+                if o[1] and ticks:
+                    r = ticks / 1e6 / o[1]
+                    tr.append(r)
+                    (up if r < 1 else down).append((r, key))
+            elif isinstance(new, str) and isinstance(o, list):
+                broke.append(f"{key} {new}")
+            elif isinstance(o, str) and isinstance(new, list):
+                fixed.append(key)
+        if not old:
+            parts.append(f"{col}: new column, {n} cells")
+            lines.append(f"{col}: first measured here, {n} cells")
+            continue
+        if not n:
+            continue
+        head = f"{col}: "
+        bits = []
+        if tr:
+            bits.append(f"ticks {pct(gmean(tr))}")
+        if br:
+            bits.append(f"bytes {pct(gmean(br))}")
+        head += ", ".join(bits) if bits else "changed"
+        parts.append(f"{head} ({n} cells)")
+        d = [f"{head} over {n} changed cells"]
+        for r, k in sorted(up)[:2]:
+            d.append(f"  best {k} ticks {pct(r)}")
+        for r, k in sorted(down, reverse=True)[:2]:
+            d.append(f"  worst {k} ticks {pct(r)}")
+        if broke:
+            d.append(f"  now failing ({len(broke)}): " + ", ".join(broke[:4]) + (" ..." if len(broke) > 4 else ""))
+        if fixed:
+            d.append(f"  fixed ({len(fixed)}): " + ", ".join(fixed[:4]) + (" ..." if len(fixed) > 4 else ""))
+        lines += d
+    for e in events:
+        lines.append("event: " + e["text"][:200])
+    for c in run.get("changes", [])[:40]:
+        lines.append(f"commit {c['sha']} {c['subject'][:100]}")
+    summary = "; ".join(parts[:3]) + (" ..." if len(parts) > 3 else "") if parts else "no cell changed"
+    return summary, lines
+
+
 def main():
     recs = load()
-    state, snaps = {}, []
+    state, snaps, last_date = {}, [], ""
+    evs = [r for r in recs if r["type"] == "event"]
     for r in recs:
         if r["type"] != "run":
             continue
+        between = [e for e in evs if last_date < e["date"] <= r["date"]]
+        summary, detail = summarise(r, state, between)
         for b, cpu, col, size, ticks, status, *_ in r["cells"]:
             key = f"{b}|{cpu}"
             if status == "OK":
@@ -48,10 +120,12 @@ def main():
                 state.setdefault(col, {})[key] = status
         g = r.get("git", {})
         sha = g.get("sha", "") + ("+dirty" if g.get("dirty") else "")
-        snaps.append({"sha": sha, "date": r["date"],
+        snaps.append({"sha": sha, "date": r["date"], "source": r.get("source", ""),
                       "subject": (r.get("note") or "run").split("\n")[0],
+                      "summary": summary, "detail": detail,
                       "versions": versions(r),
                       "cols": {c: dict(v) for c, v in state.items()}})
+        last_date = r["date"]
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "BENCH_HISTORY.jsonl"), "w", encoding="utf-8") as f:
         for r in recs:
@@ -62,7 +136,7 @@ def main():
     tpl = open(os.path.join(ROOT, "site", "template.html"), encoding="utf-8").read()
     with open(os.path.join(OUT, "index.html"), "w", encoding="utf-8") as f:
         f.write(tpl.replace("/*DATA*/[]", data, 1))
-    print(f"{len(snaps)} snapshots, {sum(1 for r in recs if r['type'] == 'event')} events -> {OUT}")
+    print(f"{len(snaps)} snapshots, {len(evs)} events -> {OUT}")
 
 
 main()

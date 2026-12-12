@@ -21,7 +21,7 @@ td.best{font-weight:700;color:var(--acc)}td.bad{color:#c33}td.na{color:var(--mut
 .note{color:var(--mut);font-size:12px;max-width:900px}#tip{position:fixed;pointer-events:none;background:var(--bg);border:1px solid var(--line);padding:6px 8px;font-size:12px;border-radius:4px;display:none;box-shadow:0 2px 8px #0003}
 </style></head><body>
 <header><h1>z88dk compiler benchmarks</h1><div class="sub" id="sub"></div></header>
-<nav id="nav"><button data-t="ov" class="on">Overview</button><button data-t="hist">History</button><button data-t="mx">Matrix</button></nav>
+<nav id="nav"><button data-t="ov" class="on">Overview</button><button data-t="hist">History</button><button data-t="mx">Matrix</button><button data-t="chg">Changes</button></nav>
 <main id="main"></main><div id="tip"></div>
 <script>
 const SNAPS=/*DATA*/[];
@@ -69,7 +69,8 @@ function lineChart(el,series,xs,opt){
 function ovTable(){const rows=comps.filter(c=>c!==rb(last,st.base)).map(c=>({c,b:ratio(last,c,st.base,st.cpu,0),t:ratio(last,c,st.base,st.cpu,1)})).filter(o=>o.b||o.t);
  const f=r=>r?`<td class="${r.v<.98?'best':r.v>1.02?'bad':''}">${(r.v*100).toFixed(1)}%</td>`:'<td class="na">—</td>';
  return `<table><tr><th>compiler</th><th>cells</th><th>size vs ${st.base}</th><th>ticks vs ${st.base}</th></tr>`+rows.map(o=>`<tr><td><i style="display:inline-block;width:10px;height:10px;background:${color(o.c)};margin-right:6px"></i>${o.c}</td><td>${(o.t||o.b).n}</td>${f(o.b)}${f(o.t)}</tr>`).join('')+'</table>'}
-const meta=SNAPS.map(s=>s.sha+' '+s.subject.slice(0,70));
+const esc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const meta=SNAPS.map(s=>s.sha+' · '+(s.summary||s.subject).slice(0,120));
 function render(){const m=$('#main');
  if(tab==='ov'){
   m.innerHTML=`<div class="ctl">${sel('cpu','CPU',['all',...cpus],st.cpu)}${sel('base','Baseline',[ANY,...comps],st.base)}${sel('met','Trend metric',[[1,'ticks'],[0,'bytes']],st.metric)}<label><input type="checkbox" id="excl"${st.excl?' checked':''}> exclude compile-time-folded benchmarks from tick ratios</label></div>
@@ -88,6 +89,9 @@ function render(){const m=$('#main');
   const k=st.bench+'|'+st.cpu,xs=SNAPS.map(dt);
   const series=comps.map(c=>({name:c,color:color(c),pts:SNAPS.map(s=>{const v=s.cols[c]&&s.cols[c][k];return num(v)?v[st.metricH]:null})})).filter(s=>s.pts.some(v=>v!=null));
   lineChart($('#ch'),series,xs,{fmt:v=>st.metricH?v.toFixed(2)+'M':Math.round(v)+'B',meta});
+ }else if(tab==='chg'){
+  const rows=SNAPS.map((s,i)=>({s,i})).reverse();
+  m.innerHTML=`<div class="card"><div class="note">What each snapshot changed against the one before it: geometric-mean ticks and bytes over the cells that changed, the biggest movers, cells that started or stopped failing, events, and (daily runs) the z88dk commits since the last run. <b>rebuilt</b> = an old compiler measured later against today's libraries; <b>legacy</b> = imported from an old matrix.</div><table><tr><th>date</th><th>source</th><th>commit</th><th style="text-align:left">change</th></tr>`+rows.map(({s})=>`<tr><td>${s.date.slice(0,10)}</td><td>${esc(s.source)}</td><td>${esc(s.sha)}</td><td style="text-align:left;white-space:normal"><details><summary>${esc(s.summary)}</summary><pre class="note" style="white-space:pre-wrap;margin:6px 0">${esc((s.detail||[]).join('\n')||s.subject)}</pre></details></td></tr>`).join('')+'</table></div>';
  }else{
   if(st.cpu==='all')st.cpu='z80';
   const cs=comps.filter(c=>last.cols[c]);

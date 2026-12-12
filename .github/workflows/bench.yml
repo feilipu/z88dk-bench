@@ -85,8 +85,22 @@ jobs:
       - name: Commit the run
         id: commit
         if: steps.image.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p runs && cp out/runs/*.json runs/
+          mkdir -p runs
+          # the z88dk commits since the last measured run, kept in the record so the
+          # site can say what changed
+          rec=$(ls out/runs/*.json | head -n 1)
+          this=$(jq -r '.git.sha // empty' "$rec")
+          prev=$(ls runs/*.json | sort | xargs -r jq -r 'select(.source=="measured" and (.env.image // "") != "") | .git.sha' | tail -n 1)
+          if [ -n "$this" ] && [ -n "$prev" ] && [ "$this" != "$prev" ]; then
+            gh api "repos/z88dk/z88dk/compare/${prev}...${this}" \
+              --jq '[.commits[] | {sha: .sha[0:10], subject: (.commit.message | split("\n")[0])}]' > changes.json \
+              && jq --slurpfile c changes.json '.changes = $c[0]' "$rec" > rec.tmp && mv rec.tmp "$rec" \
+              || echo "no commit list for $prev...$this"
+          fi
+          cp out/runs/*.json runs/
           git config user.name "bench"
           git config user.email "bench@users.noreply.github.com"
           git add runs
