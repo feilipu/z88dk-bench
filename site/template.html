@@ -36,13 +36,9 @@ const keys=[...new Set(SNAPS.flatMap(s=>Object.values(s.cols).flatMap(o=>Object.
 const benches=[...new Set(keys.map(k=>k.split('|')[0]))].sort();
 const cpus=[...new Set(keys.map(k=>k.split('|')[1]))];
 const num=v=>Array.isArray(v);
-// benchmarks whose work the compiler removes at compile time; their ticks are not comparable (see BENCH_MATRIX.txt header)
-const FOLD={x80cc:['m4pangram','m4bitcount','m4kadane','m4vcfe','m4gcd'],
- llvmz80:['charbench','crcbench','intbench','interpbench','fixedbench','lexbench','charmulbench','m4kadane','m4pangram','m4vcfe']};
-const folded=(c,k)=>(FOLD[c]||[]).includes(k.split('|')[0]);
 const dt=s=>s.date.slice(0,10);
 $('#sub').textContent=`${SNAPS.length} snapshots from the git history of test/suites/BENCH_MATRIX.txt, ${dt(SNAPS[0])} to ${dt(last)} · ${benches.length} benchmarks × ${cpus.length} CPUs`;
-let tab='ov';const st={cpu:'z80',base:'sccz80 (any)',metric:1,bench:benches[0],hc:new Set(),metricH:1,excl:true};
+let tab='ov';const st={cpu:'z80',base:'sccz80 (any)',metric:1,bench:benches[0],hc:new Set(),metricH:1};
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));render()});
 function sel(id,label,opts,val){return `<span><label>${label} </label><select id="${id}">${opts.map(o=>{const[v,t]=Array.isArray(o)?o:[o,o];return `<option value="${v}"${String(v)==String(val)?' selected':''}>${t}</option>`}).join('')}</select></span>`}
 function bind(id,key,n){const e=$('#'+id);e.onchange=()=>{st[key]=n?+e.value:e.value;render()}}
@@ -50,7 +46,7 @@ const gm=a=>Math.exp(a.reduce((s,x)=>s+Math.log(x),0)/a.length);
 // geometric mean of c/base over cells both built and ran
 const ANY='sccz80 (any)';const rb=(s,b)=>b===ANY?(s.cols['sccz80+inline']?'sccz80+inline':'sccz80'):b;
 function ratio(snap,c,base,cpu,m){base=rb(snap,base);if(c===base)return null;const A=snap.cols[c],B=snap.cols[base];if(!A||!B)return null;const r=[];
- for(const k in A){if(cpu!=='all'&&k.split('|')[1]!==cpu)continue;if(st.excl&&m===1&&(folded(c,k)||folded(base,k)))continue;const a=A[k],b=B[k];if(num(a)&&num(b)&&a[m]>0&&b[m]>0)r.push(a[m]/b[m])}
+ for(const k in A){if(cpu!=='all'&&k.split('|')[1]!==cpu)continue;const a=A[k],b=B[k];if(num(a)&&num(b)&&a[m]>0&&b[m]>0)r.push(a[m]/b[m])}
  return r.length>=3?{v:gm(r),n:r.length}:null}
 function lineChart(el,series,xs,opt){
  const W=1000,H=360,L=56,R=12,T=10,B=34;const all=series.filter(s=>!st.hc.has(s.name)).flatMap(s=>s.pts.filter(v=>v!=null));
@@ -73,11 +69,11 @@ const esc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[
 const meta=SNAPS.map(s=>s.sha+' · '+(s.summary||s.subject).slice(0,120));
 function render(){const m=$('#main');
  if(tab==='ov'){
-  m.innerHTML=`<div class="ctl">${sel('cpu','CPU',['all',...cpus],st.cpu)}${sel('base','Baseline',[ANY,...comps],st.base)}${sel('met','Trend metric',[[1,'ticks'],[0,'bytes']],st.metric)}<label><input type="checkbox" id="excl"${st.excl?' checked':''}> exclude compile-time-folded benchmarks from tick ratios</label></div>
+  m.innerHTML=`<div class="ctl">${sel('cpu','CPU',['all',...cpus],st.cpu)}${sel('base','Baseline',[ANY,...comps],st.base)}${sel('met','Trend metric',[[1,'ticks'],[0,'bytes']],st.metric)}</div>
   <div class="card"><b>Latest (${dt(last)}, ${last.sha})</b><div class="note">Geometric mean of per-benchmark ratio against the baseline, over cells both compilers built and ran. Lower is better. Blue = over 2% better, red = over 2% worse.</div>${ovTable()}</div>
   <div class="card"><b>Geometric mean ${st.metric?'ticks':'bytes'} relative to ${st.base} over time</b><div id="ch"></div></div>
-  <p class="note">x80cc (5 benchmarks), llvmz80 (10) and, from ADR 0171, 80cc (9) remove or hoist work out of repeat loops, so their ticks for those are not comparable; the checkbox leaves them out of tick ratios (bytes always include them). Columns only exist from the snapshot in which they were added; the sccz80 column became sccz80+inline on 2026-12-10; the default baseline follows whichever exists.</p>`;
-  bind('cpu','cpu');bind('base','base');bind('met','metric',1);$('#excl').onchange=e=>{st.excl=e.target.checked;render()};
+  <p class="note">Columns only exist from the snapshot in which they were added; the sccz80 column became sccz80+inline on 2026-12-10; the default baseline follows whichever exists.</p>`;
+  bind('cpu','cpu');bind('base','base');bind('met','metric',1);
   const xs=SNAPS.map(dt);
   const series=comps.map(c=>({name:c,color:color(c),pts:SNAPS.map(s=>{const r=ratio(s,c,st.base,st.cpu,st.metric);return r?r.v:null})})).filter(s=>s.pts.some(v=>v!=null));
   lineChart($('#ch'),series,xs,{fmt:v=>(v*100).toFixed(0)+'%',ref:1,meta});
@@ -95,12 +91,12 @@ function render(){const m=$('#main');
  }else{
   if(st.cpu==='all')st.cpu='z80';
   const cs=comps.filter(c=>last.cols[c]);
-  m.innerHTML=`<div class="ctl">${sel('cpu','CPU',cpus,st.cpu)}${sel('met','Metric',[[1,'ticks (M)'],[0,'bytes']],st.metricH)}</div><div class="card"><div class="note">Snapshot ${dt(last)} (${last.sha}). Best per row in blue; * = work folded at compile time, ticks not comparable; BUILD / RUN / WRONG / HANG in red.</div><table id="t"></table></div>`;
+  m.innerHTML=`<div class="ctl">${sel('cpu','CPU',cpus,st.cpu)}${sel('met','Metric',[[1,'ticks (M)'],[0,'bytes']],st.metricH)}</div><div class="card"><div class="note">Snapshot ${dt(last)} (${last.sha}). Best per row in blue; BUILD / RUN / WRONG / HANG in red.</div><table id="t"></table></div>`;
   bind('cpu','cpu');bind('met','metricH',1);
   let h='<tr><th>benchmark</th>'+cs.map(c=>`<th>${c}</th>`).join('')+'</tr>';
   for(const b of benches){const k=b+'|'+st.cpu;const vals=cs.map(c=>last.cols[c][k]);if(!vals.some(v=>v!==undefined))continue;
    const best=Math.min(...vals.filter(num).map(v=>v[st.metricH]));
-   h+=`<tr><td>${b}</td>`+vals.map((v,vi)=>v===undefined?'<td class="na">—</td>':num(v)?`<td class="${v[st.metricH]===best?'best':''}"${st.metricH&&folded(cs[vi],k)?' title="folded at compile time"':''}>${st.metricH?v[1].toFixed(2):v[0]}${st.metricH&&folded(cs[vi],k)?'*':''}</td>`:`<td class="bad">${v}</td>`).join('')+'</tr>'}
+   h+=`<tr><td>${b}</td>`+vals.map((v,vi)=>v===undefined?'<td class="na">—</td>':num(v)?`<td class="${v[st.metricH]===best?'best':''}">${st.metricH?v[1].toFixed(2):v[0]}</td>`:`<td class="bad">${v}</td>`).join('')+'</tr>'}
   $('#t').innerHTML=h}}
 render();
 </script></body></html>
