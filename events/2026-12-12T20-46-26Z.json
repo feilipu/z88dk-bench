@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T20:46:26Z","date":"2026-12-12T20:46:26Z","text":"m4bitcount, m4gcd and m4vcfe edited so no compiler evaluates the loops while compiling (volatile zero in the inputs; m4vcfe reads a volatile bound each trip); x80cc and llvmz80 ticks on them are real work from here","tags":["benchmark","discontinuity"],"compilers":["x80cc","llvmz80"],"v":1}
