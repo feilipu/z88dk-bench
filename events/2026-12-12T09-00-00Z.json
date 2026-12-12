@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T09:00:00Z","date":"2026-12-12T09:00:00Z","text":"80cc: licm-call hoists a call to a pure function out of a loop (ADR 0171, 4ced9d25aa..147be1c440 on branch 80cc-licm-call). Nine benchmarks collapsed to 6x-116x fewer ticks on 80cc.","tags":["compiler","discontinuity"],"compilers":["80cc"],"v":1}

@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T14:47:49Z","date":"2026-12-12T14:47:49Z","text":"xcc moved to the exact v2.6.1 tag (built with DEVELOPER_DIR=/Library/Developer/CommandLineTools, 5452048 B); the v2.6.1-4-g071c0c7e build is kept as bin/xcc.2.6.1+4.","tags":["tool"],"compilers":["xcc"],"v":1}

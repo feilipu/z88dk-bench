@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T14:05:00Z","date":"2026-12-12T14:05:00Z","text":"Installed xcc reports 1.9.9 (bin/xcc dated 27 Jul); the last matrix header says xcc 2.6.1 and its xcc cells were 4818 B / 112M on crcbench -Os where 1.9.9 gives 6513 B / 153M. A newer xcc is to be installed before the next full run.","tags":["tool"],"compilers":["xcc"],"v":1}

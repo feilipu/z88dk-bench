@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T14:43:51Z","date":"2026-12-12T14:43:51Z","text":"The replaced zsdcc (bin/z88dk-zsdcc.4.6, 15 Aug, now bin/z88dk-zsdcc.4.6.aug15) was a universal x86_64+arm64 binary; the rebuilt one is arm64 only (3.2 MB). The crash cause on md5.c was not isolated to a slice.","tags":["tool"],"compilers":["sdcc"],"v":1}

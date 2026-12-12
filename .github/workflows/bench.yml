@@ -1,0 +1,115 @@
+name: bench
+
+# Daily: run the z88dk benchmarks in the current z88dk docker image, record the
+# result in runs/, and publish the site. Only the columns that can change with a
+# z88dk master build are measured here (80cc and sccz80). zsdcc, xcc, x80cc and
+# llvmz80 are measured by hand and committed as run files; the site carries their
+# last values forward.
+
+on:
+  schedule:
+    - cron: '30 5 * * *'
+  workflow_dispatch:
+    inputs:
+      image:
+        description: 'z88dk image to measure'
+        default: 'z88dk/z88dk:latest'
+      columns:
+        description: 'columns to measure'
+        default: 'sccz80+inline,80cc-fp,80cc-sp'
+      force:
+        description: 'measure even if the image has not changed'
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'runs/**'
+      - 'events/**'
+      - 'site/**'
+      - '.github/workflows/bench.yml'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: bench
+  cancel-in-progress: false
+
+env:
+  IMAGE: ${{ inputs.image || 'z88dk/z88dk:latest' }}
+  COLUMNS: ${{ inputs.columns || 'sccz80+inline,80cc-fp,80cc-sp' }}
+
+jobs:
+  measure:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      measured: ${{ steps.commit.outputs.measured }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Pull the image
+        id: image
+        run: |
+          docker pull "$IMAGE"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          # the image the last run used: skip when nothing has changed
+          last=$(ls runs/*.json 2>/dev/null | sort | tail -n 200 \
+                 | xargs -r jq -r 'select(.source=="measured" and .env.image) | .env.image' | tail -n 1)
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          if [ "$last" = "$digest" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "image unchanged since the last run: $digest"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Measure
+        if: steps.image.outputs.skip != 'true'
+        run: |
+          mkdir -p out
+          # alpine, so python is installed at run time; the tools, libraries and the
+          # benchmark sources are the image's own, at one commit
+          docker run --rm -v "$PWD/out:/out" \
+            -e BENCH_IMAGE="${{ steps.image.outputs.digest }}" -e MX_JOBS=4 -e MX_TMP=/tmp/mx \
+            "$IMAGE" sh -c '
+              apk add --no-cache python3 >/dev/null &&
+              python3 /opt/z88dk/test/suites/bench_history.py run \
+                --columns "'"$COLUMNS"'" \
+                --note "daily, image '"${{ steps.image.outputs.digest }}"'" --out /out'
+          sudo chown -R "$USER" out
+
+      - name: Commit the run
+        id: commit
+        if: steps.image.outputs.skip != 'true'
+        run: |
+          mkdir -p runs && cp out/runs/*.json runs/
+          git config user.name "bench"
+          git config user.email "bench@users.noreply.github.com"
+          git add runs
+          git commit -m "bench: $(ls out/runs | head -1 | sed 's/\.json//')"
+          for i in 1 2 3; do git pull --rebase origin main && git push origin HEAD:main && break; sleep 5; done
+          echo "measured=true" >> "$GITHUB_OUTPUT"
+
+  site:
+    # a push of run files by hand, or a scheduled run that measured something
+    needs: [measure]
+    if: always() && (github.event_name == 'push' || needs.measure.outputs.measured == 'true')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Build the site
+        run: python3 site/build_site.py public
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+      - id: deploy
+        uses: actions/deploy-pages@v4

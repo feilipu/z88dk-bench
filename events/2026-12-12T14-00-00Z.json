@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-12T14:00:00Z","date":"2026-12-12T14:00:00Z","text":"lib/xcc_rules.1: GLOBAL/EXTERN of __sdcc_enter_ix is renamed with the call; without it every xcc cell failed to link (undefined ___sdcc_enter_ix).","tags":["rules"],"compilers":["xcc"],"v":1}

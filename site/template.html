@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>z88dk Benchmarks</title>
+<style>
+:root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--line:#ddd;--card:#f6f7f9;--acc:#2a5bd7}
+@media(prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e6e6e6;--mut:#999;--line:#333;--card:#1e2126;--acc:#7aa2ff}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{padding:16px 16px 0}h1{margin:0 0 4px;font-size:20px}.sub{color:var(--mut);font-size:12px}
+nav{display:flex;gap:4px;padding:12px 16px 0;border-bottom:1px solid var(--line)}
+nav button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--mut);cursor:pointer;font:inherit}
+nav button.on{color:var(--fg);border-color:var(--acc)}
+main{padding:16px;max-width:1300px}
+.ctl{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:12px;align-items:center}
+.ctl label{color:var(--mut);font-size:12px}select{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(--line);padding:3px 6px;border-radius:4px}
+.card{background:var(--card);border-radius:6px;padding:12px;margin-bottom:16px;overflow-x:auto}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:3px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+td.best{font-weight:700;color:var(--acc)}td.bad{color:#c33}td.na{color:var(--mut)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0;font-size:12px}.legend span{cursor:pointer;display:flex;align-items:center;gap:4px}.legend i{width:12px;height:3px;display:inline-block}
+.legend .off{opacity:.3}svg{width:100%;height:auto;display:block}svg text{fill:var(--mut);font-size:10px}
+.note{color:var(--mut);font-size:12px;max-width:900px}#tip{position:fixed;pointer-events:none;background:var(--bg);border:1px solid var(--line);padding:6px 8px;font-size:12px;border-radius:4px;display:none;box-shadow:0 2px 8px #0003}
+</style></head><body>
+<header><h1>z88dk compiler benchmarks</h1><div class="sub" id="sub"></div></header>
+<nav id="nav"><button data-t="ov" class="on">Overview</button><button data-t="hist">History</button><button data-t="mx">Matrix</button></nav>
+<main id="main"></main><div id="tip"></div>
+<script>
+const SNAPS=/*DATA*/[];
+const PAL=['#2a5bd7','#e8793a','#2fa36b','#c23b8a','#8a6fd6','#b59a1c','#16a2b8','#d9453d','#6b7a8f','#444'];
+const $=s=>document.querySelector(s);
+const ORDER=['sccz80','sccz80+inline','sdcc','sdcc-max','xcc -Os','xcc -Of','x80cc','llvmz80','80cc-fp','80cc-sp'];
+const comps=[];SNAPS.forEach(s=>Object.keys(s.cols).forEach(c=>{if(!comps.includes(c))comps.push(c)}));
+const ord=c=>{const i=ORDER.indexOf(c);return i<0?99:i};comps.sort((a,b)=>ord(a)-ord(b));
+const color=c=>PAL[comps.indexOf(c)%PAL.length];
+const last=SNAPS[SNAPS.length-1];
+const keys=[...new Set(SNAPS.flatMap(s=>Object.values(s.cols).flatMap(o=>Object.keys(o))))];
+const benches=[...new Set(keys.map(k=>k.split('|')[0]))].sort();
+const cpus=[...new Set(keys.map(k=>k.split('|')[1]))];
+const num=v=>Array.isArray(v);
+// benchmarks whose work the compiler removes at compile time; their ticks are not comparable (see BENCH_MATRIX.txt header)
+const FOLD={x80cc:['m4pangram','m4bitcount','m4kadane','m4vcfe','m4gcd'],
+ llvmz80:['charbench','crcbench','intbench','interpbench','fixedbench','lexbench','charmulbench','m4kadane','m4pangram','m4vcfe']};
+const folded=(c,k)=>(FOLD[c]||[]).includes(k.split('|')[0]);
+const dt=s=>s.date.slice(0,10);
+$('#sub').textContent=`${SNAPS.length} snapshots from the git history of test/suites/BENCH_MATRIX.txt, ${dt(SNAPS[0])} to ${dt(last)} · ${benches.length} benchmarks × ${cpus.length} CPUs`;
+let tab='ov';const st={cpu:'z80',base:'sccz80 (any)',metric:1,bench:benches[0],hc:new Set(),metricH:1,excl:true};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));render()});
+function sel(id,label,opts,val){return `<span><label>${label} </label><select id="${id}">${opts.map(o=>{const[v,t]=Array.isArray(o)?o:[o,o];return `<option value="${v}"${String(v)==String(val)?' selected':''}>${t}</option>`}).join('')}</select></span>`}
+function bind(id,key,n){const e=$('#'+id);e.onchange=()=>{st[key]=n?+e.value:e.value;render()}}
+const gm=a=>Math.exp(a.reduce((s,x)=>s+Math.log(x),0)/a.length);
+// geometric mean of c/base over cells both built and ran
+const ANY='sccz80 (any)';const rb=(s,b)=>b===ANY?(s.cols['sccz80+inline']?'sccz80+inline':'sccz80'):b;
+function ratio(snap,c,base,cpu,m){base=rb(snap,base);if(c===base)return null;const A=snap.cols[c],B=snap.cols[base];if(!A||!B)return null;const r=[];
+ for(const k in A){if(cpu!=='all'&&k.split('|')[1]!==cpu)continue;if(st.excl&&m===1&&(folded(c,k)||folded(base,k)))continue;const a=A[k],b=B[k];if(num(a)&&num(b)&&a[m]>0&&b[m]>0)r.push(a[m]/b[m])}
+ return r.length>=3?{v:gm(r),n:r.length}:null}
+function lineChart(el,series,xs,opt){
+ const W=1000,H=360,L=56,R=12,T=10,B=34;const all=series.filter(s=>!st.hc.has(s.name)).flatMap(s=>s.pts.filter(v=>v!=null));
+ let svg='';
+ if(all.length){let lo=Math.min(...all),hi=Math.max(...all);const p=(hi-lo)*.08||hi*.05;lo-=p;hi+=p;
+ const X=i=>L+(W-L-R)*(xs.length>1?i/(xs.length-1):.5),Y=v=>T+(H-T-B)*(1-(v-lo)/(hi-lo));
+ for(let i=0;i<=5;i++){const v=lo+(hi-lo)*i/5,y=Y(v);svg+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+3}" text-anchor="end">${opt.fmt(v)}</text>`}
+ const step=Math.ceil(xs.length/8);xs.forEach((x,i)=>{if(i%step==0)svg+=`<text x="${X(i)}" y="${H-14}" text-anchor="middle">${x.slice(5)}</text>`});
+ if(opt.ref!=null&&opt.ref>lo&&opt.ref<hi)svg+=`<line x1="${L}" x2="${W-R}" y1="${Y(opt.ref)}" y2="${Y(opt.ref)}" stroke="var(--mut)" stroke-dasharray="4 3"/>`;
+ for(const s of series){if(st.hc.has(s.name))continue;let d='',pen=false;s.pts.forEach((v,i)=>{if(v==null){pen=false;return}d+=(pen?'L':'M')+X(i).toFixed(1)+','+Y(v).toFixed(1);pen=true});
+  svg+=`<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2"/>`;
+  s.pts.forEach((v,i)=>{if(v!=null)svg+=`<circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="${s.color}" data-s="${s.name}" data-i="${i}"/>`})}}
+ el.innerHTML=`<svg viewBox="0 0 ${W} ${H}">${svg}</svg><div class="legend">${series.map(s=>`<span data-n="${s.name}" class="${st.hc.has(s.name)?'off':''}"><i style="background:${s.color}"></i>${s.name}</span>`).join('')}</div>`;
+ el.querySelectorAll('.legend span').forEach(e=>e.onclick=()=>{const n=e.dataset.n;st.hc.has(n)?st.hc.delete(n):st.hc.add(n);lineChart(el,series,xs,opt)});
+ const tip=$('#tip');el.querySelectorAll('circle').forEach(c=>{c.onmousemove=e=>{const s=series.find(s=>s.name==c.dataset.s),i=+c.dataset.i;tip.style.display='block';tip.style.left=e.clientX+12+'px';tip.style.top=e.clientY+12+'px';tip.innerHTML=`<b>${s.name}</b>: ${opt.fmt(s.pts[i])}<br>${xs[i]} · ${opt.meta[i]}`};c.onmouseleave=()=>tip.style.display='none'})}
+function ovTable(){const rows=comps.filter(c=>c!==rb(last,st.base)).map(c=>({c,b:ratio(last,c,st.base,st.cpu,0),t:ratio(last,c,st.base,st.cpu,1)})).filter(o=>o.b||o.t);
+ const f=r=>r?`<td class="${r.v<.98?'best':r.v>1.02?'bad':''}">${(r.v*100).toFixed(1)}%</td>`:'<td class="na">—</td>';
+ return `<table><tr><th>compiler</th><th>cells</th><th>size vs ${st.base}</th><th>ticks vs ${st.base}</th></tr>`+rows.map(o=>`<tr><td><i style="display:inline-block;width:10px;height:10px;background:${color(o.c)};margin-right:6px"></i>${o.c}</td><td>${(o.t||o.b).n}</td>${f(o.b)}${f(o.t)}</tr>`).join('')+'</table>'}
+const meta=SNAPS.map(s=>s.sha+' '+s.subject.slice(0,70));
+function render(){const m=$('#main');
+ if(tab==='ov'){
+  m.innerHTML=`<div class="ctl">${sel('cpu','CPU',['all',...cpus],st.cpu)}${sel('base','Baseline',[ANY,...comps],st.base)}${sel('met','Trend metric',[[1,'ticks'],[0,'bytes']],st.metric)}<label><input type="checkbox" id="excl"${st.excl?' checked':''}> exclude compile-time-folded benchmarks from tick ratios</label></div>
+  <div class="card"><b>Latest (${dt(last)}, ${last.sha})</b><div class="note">Geometric mean of per-benchmark ratio against the baseline, over cells both compilers built and ran. Lower is better. Blue = over 2% better, red = over 2% worse.</div>${ovTable()}</div>
+  <div class="card"><b>Geometric mean ${st.metric?'ticks':'bytes'} relative to ${st.base} over time</b><div id="ch"></div></div>
+  <p class="note">x80cc (5 benchmarks), llvmz80 (10) and, from ADR 0171, 80cc (9) remove or hoist work out of repeat loops, so their ticks for those are not comparable; the checkbox leaves them out of tick ratios (bytes always include them). Columns only exist from the snapshot in which they were added; the sccz80 column became sccz80+inline on 2026-12-10; the default baseline follows whichever exists.</p>`;
+  bind('cpu','cpu');bind('base','base');bind('met','metric',1);$('#excl').onchange=e=>{st.excl=e.target.checked;render()};
+  const xs=SNAPS.map(dt);
+  const series=comps.map(c=>({name:c,color:color(c),pts:SNAPS.map(s=>{const r=ratio(s,c,st.base,st.cpu,st.metric);return r?r.v:null})})).filter(s=>s.pts.some(v=>v!=null));
+  lineChart($('#ch'),series,xs,{fmt:v=>(v*100).toFixed(0)+'%',ref:1,meta});
+ }else if(tab==='hist'){
+  if(st.cpu==='all')st.cpu='z80';
+  m.innerHTML=`<div class="ctl">${sel('b','Benchmark',benches,st.bench)}${sel('cpu','CPU',cpus,st.cpu)}${sel('met','Metric',[[1,'ticks (M)'],[0,'bytes']],st.metricH)}</div><div class="card"><div id="ch"></div></div>
+  <p class="note">Hover a point for its commit. Click a legend entry to hide that compiler. A gap means no result in that snapshot: not built, wrong answer, hang, or CPU not targeted.</p>`;
+  bind('b','bench');bind('cpu','cpu');bind('met','metricH',1);
+  const k=st.bench+'|'+st.cpu,xs=SNAPS.map(dt);
+  const series=comps.map(c=>({name:c,color:color(c),pts:SNAPS.map(s=>{const v=s.cols[c]&&s.cols[c][k];return num(v)?v[st.metricH]:null})})).filter(s=>s.pts.some(v=>v!=null));
+  lineChart($('#ch'),series,xs,{fmt:v=>st.metricH?v.toFixed(2)+'M':Math.round(v)+'B',meta});
+ }else{
+  if(st.cpu==='all')st.cpu='z80';
+  const cs=comps.filter(c=>last.cols[c]);
+  m.innerHTML=`<div class="ctl">${sel('cpu','CPU',cpus,st.cpu)}${sel('met','Metric',[[1,'ticks (M)'],[0,'bytes']],st.metricH)}</div><div class="card"><div class="note">Snapshot ${dt(last)} (${last.sha}). Best per row in blue; * = work folded at compile time, ticks not comparable; BUILD / RUN / WRONG / HANG in red.</div><table id="t"></table></div>`;
+  bind('cpu','cpu');bind('met','metricH',1);
+  let h='<tr><th>benchmark</th>'+cs.map(c=>`<th>${c}</th>`).join('')+'</tr>';
+  for(const b of benches){const k=b+'|'+st.cpu;const vals=cs.map(c=>last.cols[c][k]);if(!vals.some(v=>v!==undefined))continue;
+   const best=Math.min(...vals.filter(num).map(v=>v[st.metricH]));
+   h+=`<tr><td>${b}</td>`+vals.map((v,vi)=>v===undefined?'<td class="na">—</td>':num(v)?`<td class="${v[st.metricH]===best?'best':''}"${st.metricH&&folded(cs[vi],k)?' title="folded at compile time"':''}>${st.metricH?v[1].toFixed(2):v[0]}${st.metricH&&folded(cs[vi],k)?'*':''}</td>`:`<td class="bad">${v}</td>`).join('')+'</tr>'}
+  $('#t').innerHTML=h}}
+render();
+</script></body></html>
