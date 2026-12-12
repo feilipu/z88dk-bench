@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-10-05T11:24:16Z","date":"2026-10-05T11:24:16Z","text":"z88dk-ticks timing model: ticks: rabbit add hl,sp is 2 cycles, not the z80's 11 (commit a9fee5743b, committed 2026-10-05; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["r2ka","r4k","r6k"],"commit":"a9fee5743b","v":1}

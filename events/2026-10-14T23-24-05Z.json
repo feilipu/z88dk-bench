@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-10-14T23:24:05Z","date":"2026-10-14T23:24:05Z","text":"z88dk-ticks timing model: ticks - update z180 timings according to Z8018x UM005003 (commit 6343d0ef10, committed 2026-10-14; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["z180"],"commit":"6343d0ef10","v":1}

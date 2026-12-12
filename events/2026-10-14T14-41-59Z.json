@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-10-14T14:41:59Z","date":"2026-10-14T14:41:59Z","text":"z88dk-ticks timing model: ticks - z180 fix inc rr / dec rr timing - UM005003 Table 40 (commit 47901a27c1, committed 2026-10-14; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["z180"],"commit":"47901a27c1","v":1}

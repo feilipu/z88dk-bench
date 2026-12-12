@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-10-04T20:00:57Z","date":"2026-10-04T20:00:57Z","text":"z88dk-ticks timing model: ticks: ez80 indexed word loads and stores take 5 cycles, not 1 or 6 (commit e67c93926d, committed 2026-10-04; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["ez80"],"commit":"e67c93926d","v":1}

@@ -44,13 +44,20 @@ def gmean(rs):
 
 
 def summarise(run, before, events):
-    """What this run changed against the state before it: per measured column the
+    """What this run changed against the state before it. Per measured column: the
     geometric mean change in ticks and bytes over the cells that changed, the biggest
-    movers, cells that started or stopped failing, and the events since the last run."""
+    movers, and cells that started or stopped failing. A cell on a CPU whose ticks
+    model changed since the last run (a "measurement" event with that CPU) is counted
+    apart: its ticks moved because the measuring tool did, not the compiler."""
+    model = {}
+    for e in events:
+        if "measurement" in e.get("tags", []):
+            for c in e.get("cpus", []):
+                model.setdefault(c, []).append(e.get("commit", "")[:10])
     lines, parts = [], []
     for col in run["columns"]:
         old = before.get(col, {})
-        tr, br, up, down, broke, fixed, n = [], [], [], [], [], [], 0
+        tr, br, up, down, mt, broke, fixed, n = [], [], [], [], [], [], [], 0
         for b, cpu, c, size, ticks, status, *_ in run["cells"]:
             if c != col:
                 continue
@@ -65,8 +72,11 @@ def summarise(run, before, events):
                     br.append(size / o[0])
                 if o[1] and ticks:
                     r = ticks / 1e6 / o[1]
-                    tr.append(r)
-                    (up if r < 1 else down).append((r, key))
+                    if cpu in model:
+                        mt.append((r, key, cpu))
+                    else:
+                        tr.append(r)
+                        (up if r < 1 else down).append((r, key))
             elif isinstance(new, str) and isinstance(o, list):
                 broke.append(f"{key} {new}")
             elif isinstance(o, str) and isinstance(new, list):
@@ -77,26 +87,32 @@ def summarise(run, before, events):
             continue
         if not n:
             continue
-        head = f"{col}: "
         bits = []
         if tr:
             bits.append(f"ticks {pct(gmean(tr))}")
         if br:
             bits.append(f"bytes {pct(gmean(br))}")
-        head += ", ".join(bits) if bits else "changed"
-        parts.append(f"{head} ({n} cells)")
-        d = [f"{head} over {n} changed cells"]
+        head = f"{col}: " + (", ".join(bits) if bits else "changed")
+        extra = ""
+        if mt:
+            cp = sorted({c for _, _, c in mt})
+            extra = f" [ticks model changed for {','.join(cp)}: {len(mt)} cells {pct(gmean([r for r, _, _ in mt]))}]"
+        parts.append(f"{head} ({n} cells){extra}")
+        d = [f"{head} over {n} changed cells" + extra]
         for r, k in sorted(up)[:2]:
             d.append(f"  best {k} ticks {pct(r)}")
         for r, k in sorted(down, reverse=True)[:2]:
             d.append(f"  worst {k} ticks {pct(r)}")
+        for r, k, c in sorted(mt, key=lambda t: -abs(t[0] - 1))[:2]:
+            d.append(f"  {k} ticks {pct(r)} (ticks model changed for {c}, not the compiler)")
         if broke:
             d.append(f"  now failing ({len(broke)}): " + ", ".join(broke[:4]) + (" ..." if len(broke) > 4 else ""))
         if fixed:
             d.append(f"  fixed ({len(fixed)}): " + ", ".join(fixed[:4]) + (" ..." if len(fixed) > 4 else ""))
         lines += d
     for e in events:
-        lines.append("event: " + e["text"][:200])
+        tag = "measurement" if "measurement" in e.get("tags", []) else "event"
+        lines.append(f"{tag}: " + e["text"][:200])
     for c in run.get("changes", [])[:40]:
         lines.append(f"commit {c['sha']} {c['subject'][:100]}")
     summary = "; ".join(parts[:3]) + (" ..." if len(parts) > 3 else "") if parts else "no cell changed"

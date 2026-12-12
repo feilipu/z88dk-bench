@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-10-03T22:38:34Z","date":"2026-10-03T22:38:34Z","text":"z88dk-ticks timing model: ticks: gbz80 add sp,d takes 16 cycles, not 4 (commit 26a8f0a98b, committed 2026-10-03; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["gbz80"],"commit":"26a8f0a98b","v":1}

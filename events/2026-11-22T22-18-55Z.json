@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-11-22T22:18:55Z","date":"2026-11-22T22:18:55Z","text":"z88dk-ticks timing model: common: Rabbit add sp,d takes 4 clocks, not the add hl,ss time (commit 70cde04d30, committed 2026-11-22; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["r2ka","r4k","r6k"],"commit":"70cde04d30","v":1}

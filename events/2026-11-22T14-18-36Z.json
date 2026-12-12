@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-11-22T14:18:36Z","date":"2026-11-22T14:18:36Z","text":"z88dk-ticks timing model: ticks: count the Z80N test n at 11 T-states, not 18 (commit be59597d10, committed 2026-11-22; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["z80n"],"commit":"be59597d10","v":1}

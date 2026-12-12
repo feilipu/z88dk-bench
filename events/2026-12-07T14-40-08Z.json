@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-12-07T14:40:08Z","date":"2026-12-07T14:40:08Z","text":"z88dk-ticks timing model: ticks: the R800 times read a line that ends in a newline (commit 80c413a4da, committed 2026-12-07; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["r800"],"commit":"80c413a4da","v":1}

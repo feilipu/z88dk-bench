@@ -1,0 +1,1 @@
+{"type":"event","id":"2026-10-05T11:36:39Z","date":"2026-10-05T11:36:39Z","text":"z88dk-ticks timing model: ticks: z180 add hl,rr is 7 states, not the z80's 11 (commit 4520ed370d, committed 2026-10-05; cells on these CPUs can move without any compiler change)","tags":["measurement","ticks"],"compilers":["ticks"],"cpus":["z180"],"commit":"4520ed370d","v":1}
