@@ -40,7 +40,7 @@ def main():
     for r in recs:
         if r["type"] != "run":
             continue
-        for b, cpu, col, size, ticks, status in r["cells"]:
+        for b, cpu, col, size, ticks, status, *_ in r["cells"]:
             key = f"{b}|{cpu}"
             if status == "OK":
                 state.setdefault(col, {})[key] = [size, ticks / 1e6]
