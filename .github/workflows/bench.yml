@@ -15,7 +15,7 @@ on:
         description: 'z88dk image to measure'
         default: 'z88dk/z88dk:latest'
       columns:
-        description: 'columns to measure'
+        description: 'columns to measure (sdcc and sdcc-max: manual only; the image sdcc)'
         default: 'sccz80+inline,80cc-fp,80cc-sp'
       force:
         description: 'measure even if the image has not changed'
@@ -30,6 +30,7 @@ on:
       - '.github/workflows/bench.yml'
 
 permissions:
+  actions: read
   contents: write
   pages: write
   id-token: write
