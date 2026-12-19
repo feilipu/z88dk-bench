@@ -20,7 +20,7 @@ select{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(
 .chip i{width:10px;height:10px;border-radius:2px;background:var(--swatch);display:inline-block}
 .chip[aria-pressed="false"]{opacity:.45}
 .chip:disabled{cursor:not-allowed;opacity:.4}
-.chip:focus-visible,select:focus-visible,.axis:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.chip:focus-visible,select:focus-visible,.axis:focus-visible,#pane:focus-visible,#pane-scroll:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
 .stage{display:block}
 #chart-card{position:relative}
 .card{background:var(--card);border-radius:8px;padding:12px}
@@ -29,11 +29,14 @@ svg{width:100%;height:auto;display:block;overflow:visible}
 .axis.hot text{fill:var(--acc);font-weight:700}
 .ringlab{fill:var(--mut);font-size:11px;font-family:system-ui,sans-serif}
 .note{color:var(--mut);font-size:13px;margin:8px 0}
-#pane{position:absolute;z-index:3;margin:0;width:min(420px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.22)}
+#pane{position:absolute;z-index:3;margin:0;width:min(420px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:hidden;border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.22)}
+#pane:not([hidden]){display:flex;flex-direction:column}
 #pane h2{margin:8px 0 4px;font-size:18px}
 .pane-h{font-size:13px;margin:0;color:var(--fg)}
+#pane-head{flex:0 0 auto;min-width:0}
+#pane-scroll{flex:1 1 auto;min-width:0;min-height:0;max-height:min(62vh,520px);overflow-x:auto;overflow-y:auto;overscroll-behavior:contain}
 .shape{font-family:ui-monospace,monospace;font-size:13px;background:var(--bg);padding:8px;border-radius:4px;overflow-x:auto}
-pre{font-family:ui-monospace,monospace;font-size:12.5px;line-height:1.4;background:var(--bg);padding:8px;border-radius:4px;overflow:auto;margin:0}
+pre{font-family:ui-monospace,monospace;font-size:12.5px;line-height:1.4;background:var(--bg);padding:8px;border-radius:4px;overflow:visible;margin:0}
 table{border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px;width:100%}
 th,td{padding:3px 8px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
 th:first-child,td:first-child{text-align:left;position:sticky;left:0;background:var(--card)}
@@ -57,12 +60,16 @@ td.na{color:var(--mut)}
 <div class="card" id="chart-card"><svg id="web" viewBox="0 0 1000 780" role="group" aria-label="Optshape radar"></svg>
 <p class="note">Rings at 0, 25, 50, 75 and 100. A gap in a line is a task with no score. The line stops at that spoke and does not cross the middle to pretend a value. Hover or focus a label for the z80 reference of the selected goal.</p>
 <aside class="card" id="pane" hidden tabindex="0" aria-labelledby="pane-title">
+<div id="pane-head">
 <p class="pane-h" id="pane-title">Illustrative facsimile of the z80 reference lowering — not verbatim buildable assembly</p>
 <p class="note" id="pane-goal"></p>
 <p class="note">After entry, HL is the source and BC is the count unless the listing says otherwise.</p>
 <h2 id="pane-task">Choose an axis</h2>
 <p id="pane-shape" class="shape" hidden></p>
+</div>
+<div id="pane-scroll" tabindex="0" aria-label="Reference lowering listing">
 <pre id="pane-asm" hidden></pre>
+</div>
 </aside>
 </div>
 </div>
@@ -1418,7 +1425,7 @@ function boot() {
     if (pointerStays(event.relatedTarget) || focusHoldsPane()) return;
     closePane();
   });
-  pane.addEventListener("blur", event => {
+  pane.addEventListener("focusout", event => {
     if (pointerStays(event.relatedTarget)) return;
     closePane();
   });
@@ -1476,9 +1483,18 @@ function listingFor(facet) {
 }
 function placePane(anchor) {
   const pane = document.getElementById("pane");
+  const scroll = document.getElementById("pane-scroll");
   const card = document.getElementById("chart-card");
   if (!anchor) return;
-  pane.style.maxHeight = Math.max(180, card.clientHeight - 24) + "px";
+  const paneMax = Math.max(180, card.clientHeight - 24);
+  pane.style.maxHeight = paneMax + "px";
+  scroll.style.maxHeight = "0px";
+  const headerH = pane.offsetHeight;
+  scroll.style.maxHeight = "";
+  const cssCap = parseFloat(getComputedStyle(scroll).maxHeight);
+  const room = Math.max(96, paneMax - headerH);
+  const cap = Math.min(room, Number.isFinite(cssCap) ? cssCap : room);
+  scroll.style.maxHeight = Math.floor(cap) + "px";
   const cardBox = card.getBoundingClientRect();
   const label = anchor.getBoundingClientRect();
   const paneW = pane.offsetWidth;
@@ -1518,6 +1534,7 @@ function showTask(task, anchor) {
   asm.textContent = facet ? listingFor(facet) : "";
   pane.hidden = false;
   placePane(paneAnchor);
+  document.getElementById("pane-scroll").scrollTop = 0;
 }
 
 function draw() {
