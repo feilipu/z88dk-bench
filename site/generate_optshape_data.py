@@ -10,6 +10,11 @@ null. A compiler with no measured cell on a CPU is left out of that CPU.
 The snapshot is deterministic for a given report commit. generated is
 that commit's date, not the wall clock. Running this twice against an
 unchanged data branch produces the same file.
+
+snapshot_from_report(report, source) is the same parse, for a filesystem
+path or for the report body as bytes. It returns the snapshot text and
+does not write this directory. The same report and source always produce
+the same bytes.
 """
 
 import base64
@@ -252,6 +257,41 @@ def build(text, source):
         "holes": holes,
     }
     return data
+
+
+def read_report(report):
+    """Report text from a filesystem path or from fetched bytes.
+
+    A short string that names a file is read as a path. Any other string
+    is the report text itself. Bytes are the body a fetch returned.
+    """
+    if isinstance(report, (bytes, bytearray)):
+        data = bytes(report)
+    elif isinstance(report, str):
+        # The markdown body is far longer than a path. Checking isfile on
+        # it raises ENAMETOOLONG, so only short strings are path candidates.
+        if len(report) < 4096 and os.path.isfile(report):
+            with open(report, "rb") as handle:
+                data = handle.read()
+        else:
+            return report
+    else:
+        raise SystemExit(f"report must be a path or bytes, not {type(report).__name__}")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise SystemExit(f"report is not utf-8: {exc}") from exc
+
+
+def snapshot_from_report(report, source):
+    """Snapshot JSON for one report.
+
+    report is a filesystem path, the report body as bytes, or the report
+    text. source is the provenance dict (repo, ref, path, commit, blob,
+    commit_date). worktree is taken from the report. The returned text is
+    the committed snapshot form, including its trailing newline.
+    """
+    return dump(build(read_report(report), source))
 
 
 def dump(data):

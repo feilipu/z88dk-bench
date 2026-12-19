@@ -8,12 +8,17 @@ OUTDIR/data.json and OUTDIR/index.html.
 
 When site/optshape_data.json and site/optshape_template.html are both
 present, it also writes OUTDIR/optshape.html (the template with
-/*OPTDATA*/[] replaced by the snapshot) and copies
-OUTDIR/optshape_data.json. Those files are not read while the history
-outputs are produced. A tree without them still publishes the history
-site, and the daily workflow does not need a new step. A snapshot that
-is present but not a JSON object with the keys the page reads fails
-the build before either optshape file is written.
+/*OPTDATA*/[] replaced by the snapshot) and OUTDIR/optshape_data.json.
+The snapshot is regenerated in memory from the published report at
+https://raw.githubusercontent.com/z88dk/z88dk-ext/data/optshape/REPORT.md
+(branch data, path optshape/REPORT.md). OPTSHAPE_REPORT_URL overrides
+that URL. The committed site/optshape_data.json is not rewritten; it is
+the fallback when the fetch or the parse fails, and the page stamp says
+so. Those files are not read while the history outputs are produced. A
+tree without them still publishes the history site, and the daily
+workflow does not need a new step. A snapshot that is used but is not a
+JSON object with the keys the page reads fails the build before either
+optshape file is written. History outputs are already on disk by then.
 
 A run lists only the columns it measured, so the state at a run is the latest cell
 per (benchmark, cpu, column) up to and including it. Each run becomes one snapshot
@@ -165,40 +170,219 @@ def main():
     emit_optshape()
 
 
+# Published optshape/REPORT.md on z88dk/z88dk-ext branch data.
+# OPTSHAPE_REPORT_URL overrides this (http, https, or file) so a build
+# can be checked against a fixture without touching the network.
+REPORT_URL = "https://raw.githubusercontent.com/z88dk/z88dk-ext/data/optshape/REPORT.md"
+REPORT_TIMEOUT = 10
+REPORT_RETRIES = 1
+SNAPSHOT_KEYS = ("schema", "scores", "tasks", "compilers", "cpus", "stamps")
+FALLBACK_ORIGIN = "source: committed snapshot (fetch failed)"
+
+
+def _report_url():
+    url = os.environ.get("OPTSHAPE_REPORT_URL", "").strip()
+    return url or REPORT_URL
+
+
+def _fetch_bytes(url):
+    """GET url. One retry. Each attempt aborts after REPORT_TIMEOUT seconds.
+
+    A 4xx is the server's answer, so it is not retried. file:// is used
+    by the fixture checks and does not wait on the timeout.
+    """
+    import urllib.error
+    import urllib.request
+    last = None
+    for _attempt in range(1 + REPORT_RETRIES):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "z88dk-bench"})
+            with urllib.request.urlopen(request, timeout=REPORT_TIMEOUT) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if 400 <= exc.code < 500:
+                break
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            last = exc
+    raise OSError(f"GET {url} failed: {last}")
+
+
+def _git_blob_sha(data):
+    import hashlib
+    prefix = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(prefix + data).hexdigest()
+
+
+def _published_commit():
+    """Commit sha and committer date of optshape/REPORT.md on branch data."""
+    import re
+    url = (
+        "https://api.github.com/repos/z88dk/z88dk-ext/commits"
+        "?path=optshape/REPORT.md&sha=data&per_page=1"
+    )
+    rows = json.loads(_fetch_bytes(url).decode("utf-8"))
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("no commit for optshape/REPORT.md")
+    row = rows[0]
+    sha = row.get("sha", "")
+    date = ((row.get("commit") or {}).get("committer") or {}).get("date", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(sha)):
+        raise ValueError(f"unexpected commit sha {sha!r}")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", str(date)):
+        raise ValueError(f"unexpected commit date {date!r}")
+    return sha, date
+
+
+def _provenance(url, blob, source0):
+    """Provenance dict for snapshot_from_report.
+
+    The same blob as the committed snapshot keeps that snapshot's commit
+    and date, so the regenerated text stays byte-identical. A different
+    report on the default URL takes the data-branch commit date. A fixture
+    URL has no commit object; the date stays the committed one so two
+    builds of the same fixture match.
+    """
+    keys = ("repo", "ref", "path", "commit", "blob", "commit_date")
+    if source0.get("blob") == blob and all(source0.get(key) for key in keys):
+        return {key: source0[key] for key in keys}
+    src = {
+        "repo": source0.get("repo") or "z88dk/z88dk-ext",
+        "ref": source0.get("ref") or "data",
+        "path": source0.get("path") or "optshape/REPORT.md",
+        "blob": blob,
+        "commit": "",
+        "commit_date": "",
+    }
+    if url == REPORT_URL:
+        try:
+            sha, date = _published_commit()
+            src["commit"] = sha
+            src["commit_date"] = date
+        except (OSError, ValueError, json.JSONDecodeError, UnicodeError) as exc:
+            print(f"WARNING: optshape report commit date unavailable ({exc})")
+    if not src["commit_date"]:
+        src["commit_date"] = source0.get("commit_date") or "1970-01-01T00:00:00Z"
+    if not src["commit"]:
+        src["commit"] = "fetched"
+    return src
+
+
+def _exit_reason(exc):
+    code = exc.code
+    if code in (None, 0):
+        return "optshape report parse failed"
+    return str(code)
+
+
+def _require_snapshot(raw):
+    """The object the page reads, or SystemExit before any optshape file is written."""
+    try:
+        snapshot = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"optshape snapshot is not valid JSON: {exc}") from exc
+    if not isinstance(snapshot, dict) or any(key not in snapshot for key in SNAPSHOT_KEYS):
+        raise SystemExit(
+            "optshape snapshot must be a JSON object with keys: "
+            + ", ".join(SNAPSHOT_KEYS)
+        )
+    return snapshot
+
+
+def _mark_fallback(raw):
+    """Point the stamp at the committed snapshot without reserialising scores.
+
+    json.dumps would turn the one-decimal tokens into binary floats.
+    The origin key is inserted beside the first object brace instead.
+    """
+    start = raw.find("{")
+    if start < 0:
+        raise SystemExit("optshape snapshot is not valid JSON: expected an object")
+    return (
+        raw[:start]
+        + '{\n  "origin": "' + FALLBACK_ORIGIN + '",'
+        + raw[start + 1:]
+    )
+
+
+def _try_published(committed_raw):
+    """Regenerate the snapshot from the published report.
+
+    Returns (text, None) on success. Returns (None, reason) when the
+    fetch or the parse fails; the caller then uses the committed file.
+    """
+    import generate_optshape_data as optshape
+    url = _report_url()
+    source0 = {}
+    try:
+        committed = json.loads(committed_raw)
+    except json.JSONDecodeError:
+        committed = None
+    if isinstance(committed, dict) and isinstance(committed.get("source"), dict):
+        source0 = committed["source"]
+    try:
+        body = _fetch_bytes(url)
+    except OSError as exc:
+        return None, str(exc)
+    try:
+        source = _provenance(url, _git_blob_sha(body), source0)
+        text = optshape.snapshot_from_report(body, source)
+        _require_snapshot(text)
+    except SystemExit as exc:
+        return None, _exit_reason(exc)
+    except (UnicodeError, json.JSONDecodeError, ValueError, OSError) as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+    return text, None
+
+
+def _source_note(snapshot, fallback):
+    if fallback:
+        return FALLBACK_ORIGIN
+    src = snapshot.get("source") if isinstance(snapshot, dict) else None
+    when = ""
+    if isinstance(src, dict) and src.get("commit_date"):
+        when = str(src["commit_date"])[:10]
+    elif isinstance(snapshot, dict) and snapshot.get("generated"):
+        when = str(snapshot["generated"])
+    return f"source: published report {when}"
+
+
 def emit_optshape():
     """Add the optshape page after the history files are already written.
 
     The three history outputs do not depend on this. Skipping a missing
-    snapshot leaves them as the only files this run created.
+    snapshot leaves them as the only files this run created. A published
+    report is fetched into memory and rendered into OUTDIR only. The
+    committed snapshot stays untouched and is the fallback.
     """
     data_path = os.path.join(ROOT, "site", "optshape_data.json")
     tpl_path = os.path.join(ROOT, "site", "optshape_template.html")
     if not (os.path.isfile(data_path) and os.path.isfile(tpl_path)):
         print("optshape snapshot not present; history site only")
         return
-    raw = open(data_path, encoding="utf-8").read()
-    tpl = open(tpl_path, encoding="utf-8").read()
+    with open(data_path, encoding="utf-8") as handle:
+        raw = handle.read()
+    with open(tpl_path, encoding="utf-8") as handle:
+        tpl = handle.read()
     token = "/*OPTDATA*/[]"
     if tpl.count(token) != 1:
         raise SystemExit("optshape template must contain /*OPTDATA*/[] once")
-    # History files are already on disk. Reject a bad snapshot before
-    # either optshape output exists, so a failed build cannot publish
-    # a page whose inlined data is a syntax error.
-    try:
-        snapshot = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise SystemExit(f"optshape snapshot is not valid JSON: {exc}") from exc
-    required = ("schema", "scores", "tasks", "compilers", "cpus", "stamps")
-    if not isinstance(snapshot, dict) or any(key not in snapshot for key in required):
-        raise SystemExit(
-            "optshape snapshot must be a JSON object with keys: "
-            + ", ".join(required)
-        )
+    # History files are already on disk. Choose the snapshot, then reject
+    # a bad one before either optshape output exists, so a failed build
+    # cannot publish a page whose inlined data is a syntax error.
+    text, failed = _try_published(raw)
+    if failed:
+        print(f"WARNING: optshape published report fetch failed ({failed}); using committed snapshot")
+        _require_snapshot(raw)
+        text = _mark_fallback(raw)
+    snapshot = _require_snapshot(text)
+    if not text.endswith("\n"):
+        text += "\n"
     with open(os.path.join(OUT, "optshape_data.json"), "w", encoding="utf-8") as handle:
-        handle.write(raw)
+        handle.write(text)
     with open(os.path.join(OUT, "optshape.html"), "w", encoding="utf-8") as handle:
-        handle.write(tpl.replace(token, raw.strip(), 1))
-    print(f"optshape -> {OUT}")
+        handle.write(tpl.replace(token, text.strip(), 1))
+    print(f"optshape -> {OUT} ({_source_note(snapshot, bool(failed))})")
 
 
 main()
