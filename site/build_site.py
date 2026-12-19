@@ -11,7 +11,9 @@ present, it also writes OUTDIR/optshape.html (the template with
 /*OPTDATA*/[] replaced by the snapshot) and copies
 OUTDIR/optshape_data.json. Those files are not read while the history
 outputs are produced. A tree without them still publishes the history
-site, and the daily workflow does not need a new step.
+site, and the daily workflow does not need a new step. A snapshot that
+is present but not a JSON object with the keys the page reads fails
+the build before either optshape file is written.
 
 A run lists only the columns it measured, so the state at a run is the latest cell
 per (benchmark, cpu, column) up to and including it. Each run becomes one snapshot
@@ -179,6 +181,19 @@ def emit_optshape():
     token = "/*OPTDATA*/[]"
     if tpl.count(token) != 1:
         raise SystemExit("optshape template must contain /*OPTDATA*/[] once")
+    # History files are already on disk. Reject a bad snapshot before
+    # either optshape output exists, so a failed build cannot publish
+    # a page whose inlined data is a syntax error.
+    try:
+        snapshot = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"optshape snapshot is not valid JSON: {exc}") from exc
+    required = ("schema", "scores", "tasks", "compilers", "cpus", "stamps")
+    if not isinstance(snapshot, dict) or any(key not in snapshot for key in required):
+        raise SystemExit(
+            "optshape snapshot must be a JSON object with keys: "
+            + ", ".join(required)
+        )
     with open(os.path.join(OUT, "optshape_data.json"), "w", encoding="utf-8") as handle:
         handle.write(raw)
     with open(os.path.join(OUT, "optshape.html"), "w", encoding="utf-8") as handle:

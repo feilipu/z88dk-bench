@@ -21,15 +21,15 @@ select{font:inherit;background:var(--card);color:var(--fg);border:1px solid var(
 .chip[aria-pressed="false"]{opacity:.45}
 .chip:disabled{cursor:not-allowed;opacity:.4}
 .chip:focus-visible,select:focus-visible,.axis:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-.stage{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,420px);gap:16px;align-items:start}
-@media(max-width:980px){.stage{grid-template-columns:1fr}}
+.stage{display:block}
+#chart-card{position:relative}
 .card{background:var(--card);border-radius:8px;padding:12px}
 svg{width:100%;height:auto;display:block;overflow:visible}
 .axis text{fill:var(--fg);font-size:14px;font-family:system-ui,sans-serif}
 .axis.hot text{fill:var(--acc);font-weight:700}
 .ringlab{fill:var(--mut);font-size:11px;font-family:system-ui,sans-serif}
 .note{color:var(--mut);font-size:13px;margin:8px 0}
-#pane{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+#pane{position:absolute;z-index:3;margin:0;width:min(420px,calc(100% - 24px));max-height:calc(100% - 24px);overflow:auto;border:1px solid var(--line);box-shadow:0 10px 28px rgba(0,0,0,.22)}
 #pane h2{margin:8px 0 4px;font-size:18px}
 .pane-h{font-size:13px;margin:0;color:var(--fg)}
 .shape{font-family:ui-monospace,monospace;font-size:13px;background:var(--bg);padding:8px;border-radius:4px;overflow-x:auto}
@@ -55,14 +55,16 @@ td.na{color:var(--mut)}
 <p class="note" id="goal-note"></p>
 <div class="stage">
 <div class="card" id="chart-card"><svg id="web" viewBox="0 0 1000 780" role="group" aria-label="Optshape radar"></svg>
-<p class="note">Rings at 0, 25, 50, 75 and 100. A gap in a line is a task with no score. The line stops at that spoke and does not cross the middle to pretend a value. Hover or focus a label for the z80 reference shape.</p></div>
-<aside class="card" id="pane" tabindex="0" aria-labelledby="pane-title">
+<p class="note">Rings at 0, 25, 50, 75 and 100. A gap in a line is a task with no score. The line stops at that spoke and does not cross the middle to pretend a value. Hover or focus a label for the z80 reference of the selected goal.</p>
+<aside class="card" id="pane" hidden tabindex="0" aria-labelledby="pane-title">
 <p class="pane-h" id="pane-title">Illustrative facsimile of the z80 reference lowering — not verbatim buildable assembly</p>
-<p class="note">z80, smallc calling convention, speed goal. After entry, HL is the source and BC is the count unless the listing says otherwise.</p>
+<p class="note" id="pane-goal"></p>
+<p class="note">After entry, HL is the source and BC is the count unless the listing says otherwise.</p>
 <h2 id="pane-task">Choose an axis</h2>
 <p id="pane-shape" class="shape" hidden></p>
 <pre id="pane-asm" hidden></pre>
 </aside>
+</div>
 </div>
 <div class="card" style="margin-top:16px;overflow-x:auto">
 <p class="note" id="table-note"></p>
@@ -72,274 +74,7 @@ td.na{color:var(--mut)}
 <script>
 const OPT = /*OPTDATA*/[];
 const COLOUR = {"sccz80":"#d1242f","80cc":"#0969da","zsdcc":"#8250df","sdcc":"#1a7f37","llvm-z80":"#bf8700","uc80":"#0a7ea4"};
-const FACETS = {
-"byte-sum": {
-  shape: "s = (unsigned char)(s + src[i]); dst[0] = s;",
-  asm: `; 16-bit count and inc hl: any n, any alignment.
-    ld a, b
-    or c
-    jp z, store
-    ld a, b
-    or a
-    jp nz, wide
-    xor a
-    ld b, c
-fast:
-    add a, (hl)
-    inc hl
-    djnz fast
-    jp store
-wide:
-    ld d, b
-    xor a
-page:
-    ld b, 0
-p256:
-    add a, (hl)
-    inc hl
-    djnz p256
-    dec d
-    jp nz, page
-    inc c
-    dec c
-    jp z, store
-    ld b, c
-rem:
-    add a, (hl)
-    inc hl
-    djnz rem
-store:
-    ld e, a
-    pop hl
-    ld (hl), e
-    ret`
-},
-"screen-copy": {
-  shape: "volatile unsigned char *p = dst; p[i] = src[i];",
-  asm: `; z80 speed and size are both ldir. n = 0 is skipped:
-; ldir of length 0 would copy 65536 bytes.
-    pop de            ; DE = dst, HL = src, BC = n
-    ld a, b
-    or c
-    jr z, done
-    ldir
-done:
-    ret`
-},
-"serial-out": {
-  shape: "__sfr __at 0xD0 SERIAL; SERIAL = src[i];",
-  asm: `; Full pages go out with otir. The low byte is eight
-; outi instructions, then otir for the leftover 0..7.
-; C is port 0xD0. The destination pointer is unused.
-    ld a, b
-    or a
-    jr z, low
-    push bc
-    pop ix
-    ld c, 0xD0
-page:
-    ld b, 0
-    otir
-    dec ixh
-    jr nz, page
-    ld a, ixl
-    or a
-    jr z, done
-    ld c, a
-low:
-    ld a, c
-    and 7
-    push af
-    ld a, c
-    and 0xF8
-    jr z, dorem
-    ld b, a
-    ld c, 0xD0
-main:
-    outi
-    outi
-    outi
-    outi
-    outi
-    outi
-    outi
-    outi
-    jr nz, main
-dorem:
-    pop af
-    or a
-    jr z, done
-    ld b, a
-    ld c, 0xD0
-    otir
-done:
-    ret`
-},
-"isort": {
-  shape: "spm_sort of 20 cvu_sprite values, then the Y update n times.",
-  asm: `; Speed keeps Coleco keys (stored Y + 32) in a 20-byte
-; table. It is filled once from the sprite Y bytes and
-; rewritten after each Y store. The sort compares those
-; bytes. Jumps in this body are jp: a taken jp is 10 T.
-
-    ld hl, list
-    ld b, 20
-    ld c, 0
-ids:
-    ld (hl), c
-    inc hl
-    inc c
-    djnz ids
-
-    ld hl, sprites      ; stride-4 Y
-    ld de, keys
-    ld b, 20
-fill:
-    ld a, (hl)
-    add a, 32
-    ld (de), a
-    inc de
-    ld a, l
-    add a, 4
-    ld l, a
-    jp nc, fill_nc
-    inc h
-fill_nc:
-    djnz fill
-
-; For i in 0..n-1, m = i mod 20:
-;   sign-extend sprite Y, add 30 when (i & 7) == 0,
-;   then add 1, clamp to [-32, 207], store Y.
-;   keys[m] = new Y + 32.  E still holds 4*m.
-    ld a, e
-    rrca
-    rrca
-    ld e, a
-    ld a, c             ; new Y
-    add a, 32
-    ld hl, keys
-    add hl, de
-    ld (hl), a
-    call sort
-
-sort:
-; Insertion of indexes 1..19. C is the inserted key.
-; While j != 0 and key < keys[list[j-1]], shift that index up.
-    ld e, a             ; predecessor sprite index
-    ld d, 0
-    ld hl, keys
-    add hl, de
-    ld a, (hl)
-    ld e, a
-    ld a, c
-    cp e
-    jp nc, place        ; predecessor key is not greater
-    ; shift list[j] = list[j-1] and retry
-place:
-    ; list[j] = saved index
-    ret`
-},
-"huffman": {
-  shape: "out[i] = cvu_get_huffman_iterative(&state);",
-  asm: `; Nodes are copied onto a page so a child is ld l, index.
-; The stream pointer stays in memory and is loaded only
-; when the bit buffer refills. z80 shifts with srl.
-
-    ld (count), bc
-    pop de
-    ld (dst), de
-    ; copy 32 node bytes, then ldir of root, ls, bs, rs
-    ld b, 8             ; bit == 8 forces a refill
-walk:
-    ld a, b
-    cp 8
-    jp nz, shift
-    ld hl, (ip)
-    ld a, (hl)
-    ld c, a
-    inc hl
-    ld (ip), hl
-    ld b, 0
-    jp test
-shift:
-    srl c
-test:
-    inc b
-    ld a, c
-    and 1
-    jp nz, right
-    ; left leaf when ls <= current < rs, else descend
-    jp walk
-right:
-    ; right leaf when current >= bs, else descend
-    ; child address: page base, L = current*2 + side
-    ld a, d
-    add a, a
-    add a, e
-    ld hl, nodes
-    ld l, a
-    ld d, (hl)
-    jp walk`
-},
-"rle": {
-  shape: "out[i] = cvu_get_rle(&state);  escape byte is src[0].",
-  asm: `; The input function is inlined. left lives in C.
-; A non-zero left emits the buffered byte. Otherwise the
-; next byte is a literal, or escape, count, value.
-    ld a, (hl)
-    ld (escape), a
-    inc hl
-    ld a, b
-    ld (hi), a
-    ld b, c
-    ld c, 0
-    pop de              ; DE = dst
-next:
-    ld a, b
-    or a
-    jp nz, decb
-    ld a, (hi)
-    or a
-    jp z, done
-    dec a
-    ld (hi), a
-    ld b, 0
-decb:
-    dec b
-    ld a, c
-    or a
-    jp nz, emit
-    ld a, (escape)
-    cp (hl)
-    jp nz, literal
-    inc hl
-    ld a, (hl)
-    inc hl
-    ld c, a             ; left
-    ld a, (hl)
-    inc hl
-    ld (buf), a
-emit:
-    dec c
-    ld a, (buf)
-    ld (de), a
-    inc de
-    jp next
-literal:
-    ld a, (hl)
-    inc hl
-    ld (de), a
-    inc de
-    jp next
-done:
-    ret`
-},
-"switch-op": {
-  shape: "switch (src[i] & 7) { acc + 1, +op, ^0x5A, << 1, -7, |1, &0xF0, +3 }",
-  asm: `; One compare chain for both goals. A jump table was
-; slower and larger. E is the accumulator. D keeps the
-; original byte for the arm that adds it. z80 uses jr.
-    ld e, 0
+const OP8_BODY = `    ld e, 0
     ld a, b
     or c
     jr z, store
@@ -407,45 +142,686 @@ next:
 store:
     pop hl
     ld (hl), e
-    ret`
-},
-"indirect": {
-  shape: "tab[src[i] & 7](src[i]);  eight functions, one accumulator.",
-  asm: `; The eight calls are devirtualised. The reference is
-; the switch-op compare chain, not a call through the table.
-; Same arms: +1, +byte, ^0x5A, << 1, -7, |1, &0xF0, +3.
-    ld e, 0
-loop:
-    ld a, (hl)
-    inc hl
-    ld d, a
-    and 7
-    jr z, arm0
-    dec a
-    jr z, arm1
-    ; ... dec a / jr z for arms 2..6, else arm 7
-    jr arm7
-arm1:
-    ld a, d             ; this arm consumes the original byte
-    add a, e
-    ld e, a
-    jr next
-arm0:
-    inc e
-next:
-    dec bc
+    ret`;
+const FACETS = {
+"byte-sum": {
+  shape: "s = (unsigned char)(s + src[i]); dst[0] = s;",
+  speed: `; 16-bit count and inc hl.
+; Any n, any alignment.
     ld a, b
     or c
-    jr nz, loop
+    jp z, store
+    ld a, b
+    or a
+    jp nz, wide
+    xor a
+    ld b, c
+fast:
+    add a, (hl)
+    inc hl
+    djnz fast
+    jp store
+wide:
+    ld d, b
+    xor a
+page:
+    ld b, 0
+p256:
+    add a, (hl)
+    inc hl
+    djnz p256
+    dec d
+    jp nz, page
+    inc c
+    dec c
+    jp z, store
+    ld b, c
+rem:
+    add a, (hl)
+    inc hl
+    djnz rem
+store:
+    ld e, a
+    pop hl
+    ld (hl), e
+    ret`,
+  size: `; Page-aligned B-counter. inc l
+; stays on the scored page. n = 256
+; loads B = 0 and runs 256 trips.
+; This sets the budget. It is not a
+; general lowering.
+    ld b, c
+    xor a
+loop:
+    add a, (hl)
+    inc l
+    djnz loop
+    ld e, a
     pop hl
     ld (hl), e
     ret`
 },
+"screen-copy": {
+  shape: "volatile unsigned char *p = dst; p[i] = src[i];",
+  same: true,
+  asm: `; z80 speed and size are both ldir.
+; n = 0 is skipped: ldir of length
+; 0 would copy 65536 bytes.
+; DE = dst, HL = src, BC = n.
+    pop de
+    ld a, b
+    or c
+    jr z, done
+    ldir
+done:
+    ret`
+},
+"serial-out": {
+  shape: "__sfr __at 0xD0 SERIAL; SERIAL = src[i];",
+  speed: `; Full pages go out with otir.
+; The low byte is eight outi,
+; then otir for the leftover 0..7.
+; C is port 0xD0. The destination
+; pointer is unused.
+    ld a, b
+    or a
+    jr z, low
+    push bc
+    pop ix
+    ld c, 0xD0
+page:
+    ld b, 0
+    otir
+    dec ixh
+    jr nz, page
+    ld a, ixl
+    or a
+    jr z, done
+    ld c, a
+low:
+    ld a, c
+    and 7
+    push af
+    ld a, c
+    and 0xF8
+    jr z, dorem
+    ld b, a
+    ld c, 0xD0
+main:
+    outi
+    outi
+    outi
+    outi
+    outi
+    outi
+    outi
+    outi
+    jr nz, main
+dorem:
+    pop af
+    or a
+    jr z, done
+    ld b, a
+    ld c, 0xD0
+    otir
+done:
+    ret`,
+  size: `; One byte per trip. B counts the
+; low byte of n. inc l stays on the
+; scored page. Immediate out (n), a.
+    ld b, c
+loop:
+    ld a, (hl)
+    out (0xD0), a
+    inc l
+    djnz loop
+    ret`
+},
+"isort": {
+  shape: "y = sprite[i % 20].y; if (!(i % 8)) y += 30; y++; set Y; spm_sort();",
+  speed: `; Ids 0..19, then one key fill:
+; keys[i] = sprite Y + 32. Each Y
+; store rewrites that key. Jumps
+; are jp: a taken jp is 10 T.
+    ld hl, list
+    ld b, 20
+    ld c, 0
+ids:
+    ld (hl), c
+    inc hl
+    inc c
+    dec b
+    jp nz, ids
+    ld hl, sprites
+    ld de, keys
+    ld b, 20
+fill:
+    ld a, (hl)
+    add a, 32
+    ld (de), a
+    inc de
+    ld a, l
+    add a, 4
+    ld l, a
+    jp nc, fill_nc
+    inc h
+fill_nc:
+    dec b
+    jp nz, fill
+outer:
+    ld a, (i)
+    ld hl, n
+    cp (hl)
+    jp nz, go
+    ld a, (i+1)
+    inc hl
+    cp (hl)
+    jp z, done
+go:
+    ld a, (m)
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld hl, sprites
+    add hl, de
+    ld c, (hl)
+    ld b, 0
+    ld a, c
+    cp 224
+    jp c, wide
+    ld b, 0xFF
+wide:
+    ld a, (i)
+    and 7
+    jp nz, no30
+    ld a, c
+    add a, 30
+    ld c, a
+    ld a, b
+    adc a, 0
+    ld b, a
+no30:
+    inc bc
+    ld a, b
+    add a, a
+    jp c, neg
+    ld a, c
+    sub 208
+    ld a, b
+    sbc a, 0
+    jp c, ystore
+    ld bc, 207
+    jp ystore
+neg:
+    ld a, c
+    sub 0xE0
+    ld a, b
+    sbc a, 0xFF
+    jp nc, ystore
+    ld bc, 0xFFE0
+ystore:
+    ld a, c
+    ld (hl), a
+; E still holds 4*m from go.
+    ld a, e
+    rrca
+    rrca
+    ld e, a
+    ld a, c
+    add a, 32
+    ld hl, keys
+    add hl, de
+    ld (hl), a
+    ld a, (m)
+    inc a
+    cp 20
+    jp c, m_ok
+    xor a
+m_ok:
+    ld (m), a
+    call sort
+    ld hl, i
+    inc (hl)
+    jp nz, outer
+    inc hl
+    inc (hl)
+    jp outer
+done:
+    pop de
+    ld hl, list
+    ld b, 20
+out_i:
+    ld a, (hl)
+    ld (de), a
+    inc hl
+    inc de
+    dec b
+    jp nz, out_i
+    ld hl, sprites
+    ld b, 20
+out_y:
+    ld a, (hl)
+    ld (de), a
+    inc de
+    ld a, l
+    add a, 4
+    ld l, a
+    jp nc, out_nc
+    inc h
+out_nc:
+    dec b
+    jp nz, out_y
+    ret
+sort:
+    ld a, 1
+    ld (so_i), a
+sfor:
+    ld a, (so_i)
+    cp 20
+    ret nc
+    ld e, a
+    ld d, 0
+    ld hl, list
+    add hl, de
+    ld a, (hl)
+    ld (temp), a
+    push hl
+    ld e, a
+    ld d, 0
+    ld hl, keys
+    add hl, de
+    ld c, (hl)
+    pop hl
+    ld a, (so_i)
+    ld b, a
+while:
+    ld a, b
+    or a
+    jp z, place
+    dec hl
+    ld a, (hl)
+    push hl
+    ld e, a
+    ld d, 0
+    ld hl, keys
+    add hl, de
+    ld a, (hl)
+    ld e, a
+    ld a, c
+    cp e
+    pop hl
+    jp nc, back
+    ld a, (hl)
+    inc hl
+    ld (hl), a
+    dec hl
+    dec b
+    jp while
+back:
+    inc hl
+place:
+    ld a, (temp)
+    ld (hl), a
+    ld a, (so_i)
+    inc a
+    ld (so_i), a
+    jp sfor`,
+  size: `; No key table. Both probes call
+; key, which returns stored Y + 32.
+; C is the inserted key and B is the
+; shift index. Jumps are jr.
+    ld hl, list
+    ld b, 20
+    ld c, 0
+ids:
+    ld (hl), c
+    inc hl
+    inc c
+    dec b
+    jr nz, ids
+outer:
+    ld a, (i)
+    ld hl, n
+    cp (hl)
+    jr nz, go
+    ld a, (i+1)
+    inc hl
+    cp (hl)
+    jr z, done
+go:
+    ld a, (m)
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld hl, sprites
+    add hl, de
+    ld c, (hl)
+    ld b, 0
+    ld a, c
+    cp 224
+    jr c, wide
+    ld b, 0xFF
+wide:
+    ld a, (i)
+    and 7
+    jr nz, no30
+    ld a, c
+    add a, 30
+    ld c, a
+    ld a, b
+    adc a, 0
+    ld b, a
+no30:
+    inc bc
+    ld a, b
+    add a, a
+    jr c, neg
+    ld a, c
+    sub 208
+    ld a, b
+    sbc a, 0
+    jr c, ystore
+    ld bc, 207
+    jr ystore
+neg:
+    ld a, c
+    sub 0xE0
+    ld a, b
+    sbc a, 0xFF
+    jr nc, ystore
+    ld bc, 0xFFE0
+ystore:
+    ld a, c
+    ld (hl), a
+    ld a, (m)
+    inc a
+    cp 20
+    jr c, m_ok
+    xor a
+m_ok:
+    ld (m), a
+    call sort
+    ld hl, i
+    inc (hl)
+    jr nz, outer
+    inc hl
+    inc (hl)
+    jr outer
+done:
+    pop de
+    ld hl, list
+    ld b, 20
+out_i:
+    ld a, (hl)
+    ld (de), a
+    inc hl
+    inc de
+    dec b
+    jr nz, out_i
+    ld hl, sprites
+    ld b, 20
+out_y:
+    ld a, (hl)
+    ld (de), a
+    inc de
+    inc hl
+    inc hl
+    inc hl
+    inc hl
+    dec b
+    jr nz, out_y
+    ret
+sort:
+    ld a, 1
+    ld (so_i), a
+sfor:
+    ld a, (so_i)
+    cp 20
+    ret nc
+    ld e, a
+    ld d, 0
+    ld hl, list
+    add hl, de
+    ld a, (hl)
+    ld (temp), a
+    push hl
+    call key
+    ld c, a
+    pop hl
+    ld a, (so_i)
+    ld b, a
+while:
+    ld a, b
+    or a
+    jr z, place
+    dec hl
+    ld a, (hl)
+    push hl
+    call key
+    ld e, a
+    ld a, c
+    cp e
+    pop hl
+    jr nc, back
+    ld a, (hl)
+    inc hl
+    ld (hl), a
+    dec hl
+    dec b
+    jr while
+back:
+    inc hl
+place:
+    ld a, (temp)
+    ld (hl), a
+    ld a, (so_i)
+    inc a
+    ld (so_i), a
+    jr sfor
+key:
+    add a, a
+    add a, a
+    ld e, a
+    ld d, 0
+    ld hl, sprites
+    add hl, de
+    ld a, (hl)
+    add a, 32
+    ret`
+},
+"huffman": {
+  shape: "out[i] = cvu_get_huffman_iterative(&state);",
+  same: true,
+  asm: `; Nodes are copied onto a page so
+; a child is ld l, index. The stream
+; pointer stays in memory and loads
+; only when the bit buffer refills.
+; z80 shifts with srl.
+; One sequence for both goals. Size
+; copies all 36 bytes in the fill
+; and jumps with jr. Speed copies 32
+; then ldir of root, ls, bs, rs,
+; and jumps with jp. The walk is the
+; same either way.
+    ld (count), bc
+    pop de
+    ld (dst), de
+    ld b, 32
+copy:
+    ld a, (hl)
+    ld (de), a
+    inc hl
+    inc de
+    dec b
+    jp nz, copy
+    ld de, root
+    ld bc, 4
+    ldir
+    ld (ip), hl
+    ld b, 8
+sym:
+    ld hl, (count)
+    ld a, h
+    or l
+    jp z, stop
+    dec hl
+    ld (count), hl
+    ld a, (root)
+    ld d, a
+walk:
+    ld a, b
+    cp 8
+    jp nz, shift
+    ld hl, (ip)
+    ld a, (hl)
+    ld c, a
+    inc hl
+    ld (ip), hl
+    ld b, 0
+    jp test
+shift:
+    srl c
+test:
+    inc b
+    ld a, c
+    and 1
+    jp nz, right
+    ld a, (ls)
+    ld e, a
+    ld a, d
+    cp e
+    jp c, left_in
+    ld a, (rs)
+    ld e, a
+    ld a, d
+    cp e
+    jp nc, left_in
+    ld e, 0
+    jp emit
+left_in:
+    ld e, 0
+    jp down
+right:
+    ld a, (bs)
+    ld e, a
+    ld a, d
+    cp e
+    jp c, right_in
+    ld e, 1
+    jp emit
+right_in:
+    ld e, 1
+down:
+    ld a, d
+    add a, a
+    add a, e
+    ld hl, nodes
+    ld l, a
+    ld d, (hl)
+    jp walk
+emit:
+    ld a, d
+    add a, a
+    add a, e
+    ld hl, nodes
+    ld l, a
+    ld a, (hl)
+    ld e, a
+    ld hl, (dst)
+    ld (hl), e
+    inc hl
+    ld (dst), hl
+    jp sym
+stop:
+    ret`
+},
+"rle": {
+  shape: "out[i] = cvu_get_rle(&state);  escape byte is src[0].",
+  same: true,
+  asm: `; The input function is inlined.
+; left lives in C. A non-zero left
+; emits the buffered byte. Otherwise
+; the next byte is a literal, or
+; escape, count, value.
+; One sequence for both goals. Size
+; jumps with jr and shares the store.
+    ld a, (hl)
+    ld (escape), a
+    inc hl
+    ld a, b
+    ld (hi), a
+    ld b, c
+    ld c, 0
+    pop de
+next:
+    ld a, b
+    or a
+    jp nz, decb
+    ld a, (hi)
+    or a
+    jp z, done
+    dec a
+    ld (hi), a
+    ld b, 0
+decb:
+    dec b
+    ld a, c
+    or a
+    jp nz, emit
+    ld a, (escape)
+    cp (hl)
+    jp nz, literal
+    inc hl
+    ld a, (hl)
+    inc hl
+    ld c, a
+    ld a, (hl)
+    inc hl
+    ld (buf), a
+emit:
+    dec c
+    ld a, (buf)
+    ld (de), a
+    inc de
+    jp next
+literal:
+    ld a, (hl)
+    inc hl
+    ld (de), a
+    inc de
+    jp next
+done:
+    ret`
+},
+"switch-op": {
+  shape: "switch (src[i] & 7) { acc + 1, +op, ^0x5A, << 1, -7, |1, &0xF0, +3 }",
+  same: true,
+  asm: `; One compare chain for both goals.
+; A jump table was slower and larger.
+; E is the accumulator. D keeps the
+; original byte for the adding arm.
+; z80 uses jr.
+` + OP8_BODY
+},
+"indirect": {
+  shape: "tab[src[i] & 7](src[i]);  eight functions, one accumulator.",
+  same: true,
+  asm: `; The eight calls are devirtualised
+; to the switch-op chain, not a call
+; through the table. Same eight arms,
+; arm 0 first. One sequence for both
+; goals. z80 uses jr.
+` + OP8_BODY
+},
 "word-div": {
   shape: "acc = (acc + src[i]) / ((src[i] & 15) + 1);  acc starts at 1.",
-  asm: `; Sixteen restoring steps, unrolled, divisor in C.
-; The steps preserve the source pointer, so the loop
-; has no call. acc is DE outside the divide and HL inside.
+  speed: `; Sixteen restoring steps, unrolled,
+; divisor in C. The steps keep the
+; source pointer, so the loop has no
+; call. acc is DE outside the divide
+; and HL inside it.
     ld de, 1
 loop:
     ld a, b
@@ -463,10 +839,11 @@ loop:
     ld a, c
     and 15
     inc a
-    ld c, a             ; divisor 1..16
-    ex de, hl           ; HL = dividend, DE = src
-    xor a               ; remainder
-    ; unrolled 16 times, DE preserved:
+    ld c, a
+    ex de, hl
+    xor a
+; One step, unrolled 16 times.
+; Each step preserves DE.
     add hl, hl
     rla
     cp c
@@ -483,21 +860,71 @@ store:
     ld (hl), e
     inc hl
     ld (hl), d
+    ret`,
+  size: `; Sixteen steps live in code_lib.
+; The kernel calls ref_divc once per
+; byte. The helper keeps DE, so the
+; source is parked there. z80 size
+; jumps with jr.
+    ld de, 1
+loop:
+    ld a, b
+    or c
+    jr z, store
+    ld a, (hl)
+    inc hl
+    push bc
+    ld c, a
+    add a, e
+    ld e, a
+    ld a, d
+    adc a, 0
+    ld d, a
+    ld a, c
+    and 15
+    inc a
+    ld c, a
+    ex de, hl
+    call ref_divc
+    ex de, hl
+    pop bc
+    dec bc
+    jr loop
+store:
+    pop hl
+    ld (hl), e
+    inc hl
+    ld (hl), d
+    ret
+ref_divc:
+    xor a
+    ld b, 16
+bit:
+    add hl, hl
+    rla
+    cp c
+    jp c, keep
+    sub c
+    inc l
+keep:
+    djnz bit
     ret`
 },
 "const-div": {
   shape: "value = (src[0] | src[1] << 8) / 10;  count is n >> 1.",
-  asm: `; The top three dividend bits cannot reach 10, so they
-; are the initial remainder and three shifts. Thirteen
-; restoring steps stay in the kernel. Divisor is cp 10.
-    pop de              ; dst
+  speed: `; The top three dividend bits
+; cannot reach 10, so they are the
+; initial remainder and three shifts.
+; Thirteen restoring steps stay in
+; the kernel. The divisor is cp 10.
+    pop de
     or a
     ld a, b
     rra
     ld b, a
     ld a, c
     rra
-    ld c, a             ; word count
+    ld c, a
 loop:
     ld a, b
     or c
@@ -506,7 +933,7 @@ loop:
     ld c, (hl)
     inc hl
     ld b, (hl)
-    inc hl              ; next word
+    inc hl
     push hl
     ld l, c
     ld h, b
@@ -521,7 +948,7 @@ loop:
     add hl, hl
     add hl, hl
     add hl, hl
-    ; unrolled 13 times:
+; One step, unrolled 13 times.
     add hl, hl
     rla
     cp 10
@@ -540,12 +967,63 @@ step:
     dec bc
     jp loop
 done:
+    ret`,
+  size: `; One call per word to ref_div10.
+; Sixteen steps, divisor baked in as
+; cp 10. The count is n >> 1. z80
+; size jumps with jr.
+    pop de
+    or a
+    ld a, b
+    rra
+    ld b, a
+    ld a, c
+    rra
+    ld c, a
+loop:
+    ld a, b
+    or c
+    jr z, done
+    push bc
+    ld c, (hl)
+    inc hl
+    ld b, (hl)
+    inc hl
+    push hl
+    ld l, c
+    ld h, b
+    call ref_div10
+    ex de, hl
+    ld (hl), e
+    inc hl
+    ld (hl), d
+    inc hl
+    ex de, hl
+    pop hl
+    pop bc
+    dec bc
+    jr loop
+done:
+    ret
+ref_div10:
+    xor a
+    ld b, 16
+bit:
+    add hl, hl
+    rla
+    cp 10
+    jp c, keep
+    sub 10
+    inc l
+keep:
+    djnz bit
     ret`
 },
 "hist-rmw": {
   shape: "dst[src[i] & 15]++;",
-  asm: `; inc (hl) at dst + (src[i] & 15). DE keeps the base.
-; One push/pop holds the source across the add.
+  speed: `; inc (hl) at dst + (byte & 15).
+; DE keeps the base. One push/pop
+; holds the source across the add.
 ; Any n, any alignment.
     pop de
     ld a, b
@@ -566,22 +1044,41 @@ loop:
     or c
     jp nz, loop
 done:
+    ret`,
+  size: `; Dst is page-aligned. H is that
+; page and L is the bin. B counts
+; the low byte of n. This loop sets
+; the budget. It is not general.
+    pop de
+    ld b, c
+loop:
+    ld a, (hl)
+    inc hl
+    and 15
+    push hl
+    ld l, a
+    ld h, d
+    inc (hl)
+    pop hl
+    djnz loop
     ret`
 },
 "stride-store": {
   shape: "stride = (src[0] & 7) + 1; while (k < n) { dst[k] = 0; k += stride; }",
-  asm: `; HL becomes dst+n, the end pointer. Stride 1 takes a
-; counted inc hl loop. Every other stride keeps the
-; general end-pointer walk. The dispatch is one compare.
-    pop de              ; DE = dst
+  speed: `; HL becomes dst+n, the end.
+; Stride 1 takes a counted inc hl
+; loop. Every other stride keeps the
+; general end-pointer walk. One
+; compare dispatches.
+    pop de
     ld a, (hl)
     and 7
-    inc a               ; stride 1..8
+    inc a
     ld h, d
     ld l, e
-    add hl, bc          ; HL = dst + n
+    add hl, bc
     ld c, a
-    ld b, 0             ; BC = stride
+    ld b, 0
     dec a
     jp z, fast
 loop:
@@ -589,7 +1086,7 @@ loop:
     sub l
     ld a, d
     sbc a, h
-    jp nc, done         ; dst >= end
+    jp nc, done
     xor a
     ld (de), a
     ex de, hl
@@ -597,13 +1094,13 @@ loop:
     ex de, hl
     jp loop
 fast:
-    ex de, hl           ; HL = dst, DE = end
+    ex de, hl
     ld a, e
     sub l
     ld c, a
     ld a, d
     sbc a, h
-    ld b, a             ; BC = n
+    ld b, a
     ld a, b
     or c
     jp z, done
@@ -616,27 +1113,61 @@ fast_loop:
     or c
     jp nz, fast_loop
 done:
+    ret`,
+  size: `; The general end-pointer loop
+; alone. Stride rides in BC. There
+; is no stride-1 fast path. z80 size
+; jumps with jr.
+    pop de
+    ld a, (hl)
+    and 7
+    inc a
+    ld h, d
+    ld l, e
+    add hl, bc
+    ld c, a
+    ld b, 0
+loop:
+    ld a, e
+    sub l
+    ld a, d
+    sbc a, h
+    jr nc, done
+    xor a
+    ld (de), a
+    ex de, hl
+    add hl, bc
+    ex de, hl
+    jr loop
+done:
     ret`
 },
 "lib-memcpy": {
   shape: "memcpy(dst, src, n);",
-  asm: `; smallc speed inlines ldir. n = 0 is skipped.
-; The size reference is a 3-byte tail jump to memcpy,
-; because the entry stack is already memcpy's shape.
-    pop de              ; DE = dst, HL = src, BC = n
+  speed: `; smallc speed inlines ldir.
+; n = 0 is skipped: ldir of length
+; 0 copies 65536 bytes.
+    pop de
     ld a, b
     or c
     jp z, done
     ldir
 done:
-    ret`
+    ret`,
+  size: `; Three-byte tail jump to memcpy.
+; The entry stack is already memcpy's
+; argument shape, so nothing shorter
+; is a correct kernel. The copy body
+; is not kernel bytes.
+    jp memcpy`
 },
 "crc32": {
   shape: "crc = 0xFFFFFFFF; crc = (crc >> 1) ^ (0xEDB88320 if crc & 1) per bit.",
-  asm: `; Reflected CRC-32, no table. State is DE:HL
-; (D is bits 31-24, L is bits 7-0). Source is IX so
-; BC can stay the count. The speed body unrolls the
-; bit step eight times.
+  speed: `; Reflected CRC-32, no table.
+; State is DE:HL (D is bits 31-24,
+; L is bits 7-0). Source is IX, so
+; BC can stay the count. Speed
+; unrolls the bit step eight times.
     push hl
     pop ix
     ld hl, 0xFFFF
@@ -650,7 +1181,8 @@ loop:
     inc ix
     xor l
     ld l, a
-    ; eight times:
+; Bit step, printed once, run
+; eight times.
     srl d
     rr e
     rr h
@@ -674,7 +1206,63 @@ noxor:
     or c
     jp nz, loop
 store:
-    pop bc              ; dst
+    pop bc
+    ld a, l
+    ld (bc), a
+    inc bc
+    ld a, h
+    ld (bc), a
+    inc bc
+    ld a, e
+    ld (bc), a
+    inc bc
+    ld a, d
+    ld (bc), a
+    ret`,
+  size: `; The same bit step, once, with
+; an 8-trip counter. State is DE:HL.
+; Source is IX so BC can stay the
+; count across the inner loop.
+    push hl
+    pop ix
+    ld hl, 0xFFFF
+    ld d, h
+    ld e, l
+loop:
+    ld a, b
+    or c
+    jr z, store
+    ld a, (ix+0)
+    inc ix
+    xor l
+    ld l, a
+    push bc
+    ld b, 8
+bit:
+    srl d
+    rr e
+    rr h
+    rr l
+    jr nc, noxor
+    ld a, l
+    xor 0x20
+    ld l, a
+    ld a, h
+    xor 0x83
+    ld h, a
+    ld a, e
+    xor 0xB8
+    ld e, a
+    ld a, d
+    xor 0xED
+    ld d, a
+noxor:
+    djnz bit
+    pop bc
+    dec bc
+    jr loop
+store:
+    pop bc
     ld a, l
     ld (bc), a
     inc bc
@@ -690,10 +1278,14 @@ store:
 },
 "frame-array": {
   shape: "unsigned char loc[16]; loc[i] = i; acc += loc[src[i] & 15]++;",
-  asm: `; A 16-byte frame under SP. The fill is a loop, so the
-; bytes are real stores. The sum stays in DE. EXX forms
-; loc[k] from SP, so the byte loop pushes nothing.
-    push hl             ; src, above the frame
+  same: true,
+  asm: `; A 16-byte frame under SP. The
+; fill is a loop, so the bytes are
+; real stores. The sum stays in DE.
+; EXX forms loc[k] from SP, so the
+; byte loop pushes nothing.
+; One sequence for both goals.
+    push hl
     ld hl, -16
     add hl, sp
     ld sp, hl
@@ -704,7 +1296,7 @@ fill:
     inc a
     cp 16
     jr nz, fill
-    ; HL now points at the saved src. Load it, sum = 0.
+; HL is the saved src. Sum is 0.
     ld e, (hl)
     inc hl
     ld d, (hl)
@@ -720,7 +1312,7 @@ loop:
     exx
     ld l, a
     ld h, 0
-    add hl, sp          ; loc[k]
+    add hl, sp
     ld a, (hl)
     inc (hl)
     exx
@@ -732,11 +1324,11 @@ loop:
     dec bc
     jr loop
 store:
-    ; dst gets acc low, acc high, loc[15], loc[0]
+; acc low, acc high, loc[15], loc[0]
     pop bc
     ld hl, 13
     add hl, sp
-    ld b, (hl)          ; loc[15]
+    ld b, (hl)
     ld hl, 16
     add hl, sp
     ld sp, hl
@@ -754,8 +1346,9 @@ store:
 
 const SVGNS = "http://www.w3.org/2000/svg";
 const st = {cpu: "z80", goal: "speed", on: {}};
-OPT.compilers.forEach(name => { st.on[name] = true; });
 let hot = null;
+let paneAnchor = null;
+let chips = null;
 
 function el(name, attrs, text) {
   const node = document.createElementNS(SVGNS, name);
@@ -780,38 +1373,62 @@ function hole(name, task) {
   return (OPT.holes || []).find(item => item.cpu === st.cpu && item.goal === st.goal && item.compiler === name && item.task === task);
 }
 
-const cpuSel = document.getElementById("cpu");
-OPT.cpus.forEach(cpu => {
-  const opt = document.createElement("option");
-  opt.value = cpu;
-  opt.textContent = cpu;
-  if (cpu === "z80") opt.selected = true;
-  cpuSel.appendChild(opt);
-});
-cpuSel.addEventListener("change", () => { st.cpu = cpuSel.value; syncChips(); draw(); });
-document.getElementById("goal").addEventListener("change", event => { st.goal = event.target.value; syncChips(); draw(); });
-
-const chips = document.getElementById("chips");
-OPT.compilers.forEach(name => {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "chip";
-  button.dataset.compiler = name;
-  button.style.setProperty("--swatch", COLOUR[name] || "#888");
-  const sw = document.createElement("i");
-  const label = document.createElement("span");
-  label.textContent = name;
-  const note = document.createElement("span");
-  note.className = "abs";
-  button.append(sw, label, note);
-  button.addEventListener("click", () => {
-    if (button.disabled) return;
-    st.on[name] = !st.on[name];
-    button.setAttribute("aria-pressed", st.on[name] ? "true" : "false");
-    draw();
+function boot() {
+  OPT.compilers.forEach(name => { st.on[name] = true; });
+  const cpuSel = document.getElementById("cpu");
+  OPT.cpus.forEach(cpu => {
+    const opt = document.createElement("option");
+    opt.value = cpu;
+    opt.textContent = cpu;
+    if (cpu === "z80") opt.selected = true;
+    cpuSel.appendChild(opt);
   });
-  chips.appendChild(button);
-});
+  const redraw = () => {
+    syncChips();
+    draw();
+    if (hot) showTask(hot, document.querySelector(".axis.hot"));
+  };
+  cpuSel.addEventListener("change", () => { st.cpu = cpuSel.value; redraw(); });
+  document.getElementById("goal").addEventListener("change", event => { st.goal = event.target.value; redraw(); });
+
+  chips = document.getElementById("chips");
+  OPT.compilers.forEach(name => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chip";
+    button.dataset.compiler = name;
+    button.style.setProperty("--swatch", COLOUR[name] || "#888");
+    const sw = document.createElement("i");
+    const label = document.createElement("span");
+    label.textContent = name;
+    const note = document.createElement("span");
+    note.className = "abs";
+    button.append(sw, label, note);
+    button.addEventListener("click", () => {
+      if (button.disabled) return;
+      st.on[name] = !st.on[name];
+      button.setAttribute("aria-pressed", st.on[name] ? "true" : "false");
+      draw();
+    });
+    chips.appendChild(button);
+  });
+
+  const pane = document.getElementById("pane");
+  pane.addEventListener("mouseleave", event => {
+    if (pointerStays(event.relatedTarget) || focusHoldsPane()) return;
+    closePane();
+  });
+  pane.addEventListener("blur", event => {
+    if (pointerStays(event.relatedTarget)) return;
+    closePane();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || !hot) return;
+    const inside = document.activeElement === pane || pane.contains(document.activeElement);
+    closePane();
+    if (inside) document.getElementById("goal").focus();
+  });
+}
 
 function syncChips() {
   chips.querySelectorAll("button").forEach(button => {
@@ -831,17 +1448,76 @@ function syncChips() {
   });
 }
 
-function showTask(task) {
-  hot = task;
-  document.querySelectorAll(".axis").forEach(node => node.classList.toggle("hot", node.dataset.task === task));
+function pointerStays(node) {
+  const pane = document.getElementById("pane");
+  if (!node || node.nodeType !== 1) return false;
+  if (node === pane || pane.contains(node)) return true;
+  return !!(node.closest && node.closest(".axis"));
+}
+function focusHoldsPane() {
+  if (paneHasFocus()) return true;
+  const active = document.activeElement;
+  return !!(active && active.closest && active.closest(".axis"));
+}
+function paneHasFocus() {
+  const pane = document.getElementById("pane");
+  const active = document.activeElement;
+  return active === pane || pane.contains(active);
+}
+function goalLine(facet) {
+  const selected = st.goal === "size" ? "Size" : "Speed";
+  if (facet && facet.same) return selected + " selected. Same sequence for both goals.";
+  return selected + " goal. z80 smallc lowering.";
+}
+function listingFor(facet) {
+  if (!facet) return "";
+  if (facet.same) return facet.asm;
+  return st.goal === "size" ? facet.size : facet.speed;
+}
+function placePane(anchor) {
+  const pane = document.getElementById("pane");
+  const card = document.getElementById("chart-card");
+  if (!anchor) return;
+  pane.style.maxHeight = Math.max(180, card.clientHeight - 24) + "px";
+  const cardBox = card.getBoundingClientRect();
+  const label = anchor.getBoundingClientRect();
+  const paneW = pane.offsetWidth;
+  const paneH = pane.offsetHeight;
+  const labelMid = label.left + label.width / 2;
+  const cardMid = cardBox.left + cardBox.width / 2;
+  let left = labelMid < cardMid ? card.clientWidth - paneW - 12 : 12;
+  if (left < 12) left = 12;
+  let top = label.top - cardBox.top;
+  const limit = card.clientHeight - paneH - 12;
+  if (top < 12) top = 12;
+  if (top > limit) top = Math.max(12, limit);
+  pane.style.left = left + "px";
+  pane.style.right = "auto";
+  pane.style.top = top + "px";
+}
+function closePane() {
+  if (!hot) return;
+  hot = null;
+  paneAnchor = null;
+  document.getElementById("pane").hidden = true;
+  document.querySelectorAll(".axis").forEach(node => node.classList.remove("hot"));
+}
+function showTask(task, anchor) {
+  const pane = document.getElementById("pane");
   const facet = FACETS[task];
+  hot = task;
+  if (anchor) paneAnchor = anchor;
+  document.querySelectorAll(".axis").forEach(node => node.classList.toggle("hot", node.dataset.task === task));
   document.getElementById("pane-task").textContent = task;
+  document.getElementById("pane-goal").textContent = goalLine(facet);
   const shape = document.getElementById("pane-shape");
   const asm = document.getElementById("pane-asm");
   shape.hidden = false;
   asm.hidden = false;
   shape.textContent = facet ? facet.shape : "";
-  asm.textContent = facet ? facet.asm : "";
+  asm.textContent = facet ? listingFor(facet) : "";
+  pane.hidden = false;
+  placePane(paneAnchor);
 }
 
 function draw() {
@@ -919,12 +1595,20 @@ function draw() {
     if (anchor === "end") left = lx - width + 4;
     group.appendChild(el("rect", {x: left.toFixed(1), y: (ly - 16).toFixed(1), width, height, fill: "transparent"}));
     group.appendChild(el("text", {x: lx.toFixed(1), y: ly.toFixed(1), "text-anchor": anchor}, task));
-    const open = () => showTask(task);
+    const open = () => showTask(task, group);
     group.addEventListener("mouseenter", open);
     group.addEventListener("focus", open);
     group.addEventListener("click", open);
     group.addEventListener("keydown", event => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
+    });
+    group.addEventListener("blur", event => {
+      if (pointerStays(event.relatedTarget)) return;
+      closePane();
+    });
+    group.addEventListener("mouseleave", event => {
+      if (pointerStays(event.relatedTarget) || focusHoldsPane()) return;
+      closePane();
     });
     svg.appendChild(group);
   });
@@ -984,8 +1668,14 @@ function stamp() {
 if (!OPT || !OPT.scores || !OPT.tasks || OPT.tasks.length !== 15) {
   document.getElementById("stamp").textContent = "This page has no inlined optshape snapshot.";
 } else {
-  const missing = OPT.tasks.filter(task => !FACETS[task]);
+  const missing = OPT.tasks.filter(task => {
+    const facet = FACETS[task];
+    if (!facet || !facet.shape) return true;
+    if (facet.same) return !facet.asm;
+    return !facet.speed || !facet.size;
+  });
   if (missing.length) throw new Error("missing facsimile: " + missing.join(","));
+  boot();
   stamp();
   syncChips();
   draw();
