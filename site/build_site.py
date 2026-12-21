@@ -26,6 +26,8 @@ of that full state, which is what template.html draws.
 """
 import json, os, sys
 
+import generate_optshape_data as optshape
+
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "public")
 
@@ -173,65 +175,13 @@ def main():
 # Published optshape/REPORT.md on z88dk/z88dk-ext branch data.
 # OPTSHAPE_REPORT_URL overrides this (http, https, or file) so a build
 # can be checked against a fixture without touching the network.
-REPORT_URL = "https://raw.githubusercontent.com/z88dk/z88dk-ext/data/optshape/REPORT.md"
-REPORT_TIMEOUT = 10
-REPORT_RETRIES = 1
+REPORT_URL = optshape.REPORT_URL
 SNAPSHOT_KEYS = ("schema", "scores", "tasks", "compilers", "cpus", "stamps")
 FALLBACK_ORIGIN = "source: committed snapshot (fetch failed)"
 
 
 def _report_url():
-    url = os.environ.get("OPTSHAPE_REPORT_URL", "").strip()
-    return url or REPORT_URL
-
-
-def _fetch_bytes(url):
-    """GET url. One retry. Each attempt aborts after REPORT_TIMEOUT seconds.
-
-    A 4xx is the server's answer, so it is not retried. file:// is used
-    by the fixture checks and does not wait on the timeout.
-    """
-    import urllib.error
-    import urllib.request
-    last = None
-    for _attempt in range(1 + REPORT_RETRIES):
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "z88dk-bench"})
-            with urllib.request.urlopen(request, timeout=REPORT_TIMEOUT) as response:
-                return response.read()
-        except urllib.error.HTTPError as exc:
-            last = exc
-            if 400 <= exc.code < 500:
-                break
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-            last = exc
-    raise OSError(f"GET {url} failed: {last}")
-
-
-def _git_blob_sha(data):
-    import hashlib
-    prefix = f"blob {len(data)}\0".encode("ascii")
-    return hashlib.sha1(prefix + data).hexdigest()
-
-
-def _published_commit():
-    """Commit sha and committer date of optshape/REPORT.md on branch data."""
-    import re
-    url = (
-        "https://api.github.com/repos/z88dk/z88dk-ext/commits"
-        "?path=optshape/REPORT.md&sha=data&per_page=1"
-    )
-    rows = json.loads(_fetch_bytes(url).decode("utf-8"))
-    if not isinstance(rows, list) or not rows:
-        raise ValueError("no commit for optshape/REPORT.md")
-    row = rows[0]
-    sha = row.get("sha", "")
-    date = ((row.get("commit") or {}).get("committer") or {}).get("date", "")
-    if not re.fullmatch(r"[0-9a-f]{40}", str(sha)):
-        raise ValueError(f"unexpected commit sha {sha!r}")
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", str(date)):
-        raise ValueError(f"unexpected commit date {date!r}")
-    return sha, date
+    return optshape.report_url()
 
 
 def _provenance(url, blob, source0):
@@ -256,7 +206,7 @@ def _provenance(url, blob, source0):
     }
     if url == REPORT_URL:
         try:
-            sha, date = _published_commit()
+            sha, date = optshape.published_commit()
             src["commit"] = sha
             src["commit_date"] = date
         except (OSError, ValueError, json.JSONDecodeError, UnicodeError) as exc:
@@ -311,7 +261,6 @@ def _try_published(committed_raw):
     Returns (text, None) on success. Returns (None, reason) when the
     fetch or the parse fails; the caller then uses the committed file.
     """
-    import generate_optshape_data as optshape
     url = _report_url()
     source0 = {}
     try:
@@ -321,11 +270,11 @@ def _try_published(committed_raw):
     if isinstance(committed, dict) and isinstance(committed.get("source"), dict):
         source0 = committed["source"]
     try:
-        body = _fetch_bytes(url)
+        body = optshape.fetch_bytes(url)
     except OSError as exc:
         return None, str(exc)
     try:
-        source = _provenance(url, _git_blob_sha(body), source0)
+        source = _provenance(url, optshape.git_blob_sha(body), source0)
         text = optshape.snapshot_from_report(body, source)
         _require_snapshot(text)
     except SystemExit as exc:
@@ -385,4 +334,5 @@ def emit_optshape():
     print(f"optshape -> {OUT} ({_source_note(snapshot, bool(failed))})")
 
 
-main()
+if __name__ == "__main__":
+    main()

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Build site/optshape_data.json from the published optshape report.
 
-Fetches optshape/REPORT.md on z88dk/z88dk-ext branch data through gh-axi
+Fetches optshape/REPORT.md on z88dk/z88dk-ext branch data over HTTP
 and writes the presentation snapshot next to this script. Speed scores
 are the speed preset. Size scores are the minsize preset (the row the
 published radar calls size). An empty score and an oracle exception are
 null. A compiler with no measured cell on a CPU is left out of that CPU.
+OPTSHAPE_REPORT_URL overrides the report URL (http, https, or file).
+A direct run stops if the fetch or the parse fails.
 
 The snapshot is deterministic for a given report commit. generated is
 that commit's date, not the wall clock. Running this twice against an
@@ -17,17 +19,19 @@ does not write this directory. The same report and source always produce
 the same bytes.
 """
 
-import base64
 import json
 import os
 import re
-import subprocess
 
 REPO = "z88dk/z88dk-ext"
 REF = "data"
 REPORT_PATH = "optshape/REPORT.md"
 HERE = os.path.dirname(os.path.realpath(__file__))
 OUT = os.path.join(HERE, "optshape_data.json")
+# Raw report on branch data. The site build imports this same URL.
+REPORT_URL = "https://raw.githubusercontent.com/z88dk/z88dk-ext/data/optshape/REPORT.md"
+REPORT_TIMEOUT = 10
+REPORT_RETRIES = 1
 
 CPUS = ("z80", "8080", "8085", "sm83")
 COMPILERS = ("sccz80", "80cc", "zsdcc", "sdcc", "llvm-z80", "uc80")
@@ -59,70 +63,79 @@ TOOL_KEYS = {
 }
 
 
-def gh(args):
-    proc = subprocess.run(
-        ["gh-axi", "api", "--full", *args],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        raise SystemExit(proc.stderr.strip() or proc.stdout.strip() or "gh-axi api failed")
-    return proc.stdout
+def report_url():
+    """Report URL. OPTSHAPE_REPORT_URL overrides the published raw URL."""
+    url = os.environ.get("OPTSHAPE_REPORT_URL", "").strip()
+    return url or REPORT_URL
 
 
-def gh_fields(stdout):
-    """gh-axi prints a jq object as key: value lines.
+def fetch_bytes(url):
+    """GET url. One retry. Each attempt aborts after REPORT_TIMEOUT seconds.
 
-    A long string is one JSON string, with newline escapes, on that line.
+    A 4xx is the server's answer, so it is not retried. file:// is used
+    by the fixture checks and does not wait on the timeout.
     """
-    fields = {}
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line or ": " not in line:
-            continue
-        key, value = line.split(": ", 1)
-        if key in {"api_response", "body", "truncated"}:
-            continue
-        value = value.strip()
-        if value.startswith('"'):
-            value, _end = json.JSONDecoder().raw_decode(value)
-        elif value.isdigit():
-            value = int(value)
-        fields[key] = value
-    return fields
+    import urllib.error
+    import urllib.request
+    last = None
+    for _attempt in range(1 + REPORT_RETRIES):
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "z88dk-bench"})
+            with urllib.request.urlopen(request, timeout=REPORT_TIMEOUT) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            last = exc
+            if 400 <= exc.code < 500:
+                break
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+            last = exc
+    raise OSError(f"GET {url} failed: {last}")
+
+
+def git_blob_sha(data):
+    import hashlib
+    prefix = f"blob {len(data)}\0".encode("ascii")
+    return hashlib.sha1(prefix + data).hexdigest()
+
+
+def published_commit():
+    """Commit sha and committer date of optshape/REPORT.md on branch data."""
+    url = (
+        "https://api.github.com/repos/z88dk/z88dk-ext/commits"
+        "?path=optshape/REPORT.md&sha=data&per_page=1"
+    )
+    rows = json.loads(fetch_bytes(url).decode("utf-8"))
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("no commit for optshape/REPORT.md")
+    row = rows[0]
+    sha = row.get("sha", "")
+    date = ((row.get("commit") or {}).get("committer") or {}).get("date", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", str(sha)):
+        raise ValueError(f"unexpected commit sha {sha!r}")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", str(date)):
+        raise ValueError(f"unexpected commit date {date!r}")
+    return sha, date
 
 
 def fetch_report():
-    # The contents API returns the git blob. Decoding its base64 content
-    # keeps the trailing newlines that a raw-media response drops.
-    meta = gh_fields(gh([
-        f"/repos/{REPO}/contents/{REPORT_PATH}?ref={REF}",
-        "--jq",
-        "{sha:.sha,size:.size,content:.content}",
-    ]))
-    blob = base64.b64decode("".join(str(meta["content"]).split()))
-    if meta.get("size") != len(blob):
-        raise SystemExit(f"report size {len(blob)} does not match blob size {meta.get('size')}")
-    text = blob.decode("utf-8")
-    commit = gh_fields(gh([
-        f"/repos/{REPO}/commits?path={REPORT_PATH}&sha={REF}&per_page=1",
-        "--jq",
-        ".[0] | {sha:.sha,date:.commit.committer.date}",
-    ]))
-    if not isinstance(commit.get("date"), str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", commit["date"]):
-        raise SystemExit(f"unexpected commit date {commit.get('date')!r}")
-    if not re.fullmatch(r"[0-9a-f]{40}", str(commit.get("sha", ""))):
-        raise SystemExit(f"unexpected commit sha {commit.get('sha')!r}")
-    if not re.fullmatch(r"[0-9a-f]{40}", str(meta.get("sha", ""))):
-        raise SystemExit(f"unexpected blob sha {meta.get('sha')!r}")
+    """Report text and provenance. Fixture URLs have no commit object."""
+    url = report_url()
+    body = fetch_bytes(url)
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"report is not utf-8: {exc}") from exc
+    if url == REPORT_URL:
+        commit, commit_date = published_commit()
+    else:
+        commit, commit_date = "fetched", ""
     return text, {
         "repo": REPO,
         "ref": REF,
         "path": REPORT_PATH,
-        "commit": commit["sha"],
-        "blob": meta["sha"],
-        "commit_date": commit["date"],
+        "commit": commit,
+        "blob": git_blob_sha(body),
+        "commit_date": commit_date,
     }
 
 
@@ -361,7 +374,10 @@ def spot_check(report, data):
 
 
 def main():
-    report, source = fetch_report()
+    try:
+        report, source = fetch_report()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(str(exc)) from exc
     data = build(report, source)
     # spot_check compares the report text with the one-decimal tokens,
     # before they are written as JSON numbers.
