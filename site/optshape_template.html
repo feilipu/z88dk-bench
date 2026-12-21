@@ -1675,11 +1675,12 @@ function draw() {
 function stamp() {
   const tools = OPT.stamps || {};
   const src = OPT.source || {};
-  const when = String(src.commit_date || OPT.generated || "").slice(0, 10);
+  const when = String(src.commit_date || OPT.generated || "").slice(0, 10) || "(date unavailable)";
+  const published = OPT.generated || "(date unavailable)";
   const origin = OPT.origin || ("source: published report " + when);
   document.getElementById("stamp").textContent =
     origin +
-    " · Published " + OPT.generated +
+    " · Published " + published +
     " · zcc " + tools.zcc +
     " · sdcc " + tools.sdcc +
     " · llvm " + tools.llvm +

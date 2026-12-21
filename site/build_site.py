@@ -189,9 +189,9 @@ def _provenance(url, blob, source0):
 
     The same blob as the committed snapshot keeps that snapshot's commit
     and date, so the regenerated text stays byte-identical. A different
-    report on the default URL takes the data-branch commit date. A fixture
-    URL has no commit object; the date stays the committed one so two
-    builds of the same fixture match.
+    report on the default URL takes the data-branch commit date. If that
+    date is missing, or the URL is a fixture, commit_date stays empty
+    instead of reusing the previous snapshot's date.
     """
     keys = ("repo", "ref", "path", "commit", "blob", "commit_date")
     if source0.get("blob") == blob and all(source0.get(key) for key in keys):
@@ -211,8 +211,9 @@ def _provenance(url, blob, source0):
             src["commit_date"] = date
         except (OSError, ValueError, json.JSONDecodeError, UnicodeError) as exc:
             print(f"WARNING: optshape report commit date unavailable ({exc})")
+    # A changed report with no date must not keep the previous snapshot's date.
     if not src["commit_date"]:
-        src["commit_date"] = source0.get("commit_date") or "1970-01-01T00:00:00Z"
+        src["commit_date"] = ""
     if not src["commit"]:
         src["commit"] = "fetched"
     return src
@@ -293,6 +294,8 @@ def _source_note(snapshot, fallback):
         when = str(src["commit_date"])[:10]
     elif isinstance(snapshot, dict) and snapshot.get("generated"):
         when = str(snapshot["generated"])
+    if not when:
+        when = "(date unavailable)"
     return f"source: published report {when}"
 
 

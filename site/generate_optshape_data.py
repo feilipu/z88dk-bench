@@ -73,14 +73,20 @@ def fetch_bytes(url):
     """GET url. One retry. Each attempt aborts after REPORT_TIMEOUT seconds.
 
     A 4xx is the server's answer, so it is not retried. file:// is used
-    by the fixture checks and does not wait on the timeout.
+    by the fixture checks and does not wait on the timeout. A token from
+    GITHUB_TOKEN or GH_TOKEN is sent only to api.github.com, and never logged.
     """
     import urllib.error
+    import urllib.parse
     import urllib.request
+    headers = {"User-Agent": "z88dk-bench"}
+    token = (os.environ.get("GITHUB_TOKEN") or "").strip() or (os.environ.get("GH_TOKEN") or "").strip()
+    if token and urllib.parse.urlparse(url).hostname == "api.github.com":
+        headers["Authorization"] = f"Bearer {token}"
     last = None
     for _attempt in range(1 + REPORT_RETRIES):
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "z88dk-bench"})
+            request = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(request, timeout=REPORT_TIMEOUT) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
