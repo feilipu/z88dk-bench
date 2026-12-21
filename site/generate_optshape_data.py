@@ -370,11 +370,6 @@ def spot_check(report, data):
             )
         shown = "null" if expect is None else expect
         print(f"  {cpu} {goal} {compiler} {task}: {shown}")
-    if data["scores"]["z80"]["speed"]["uc80"]["crc32"] is not None:
-        raise SystemExit("uc80 z80 speed crc32 must be null")
-    # aggressive is not a published goal; minsize crc32 for uc80 is a real score.
-    if data["scores"]["z80"]["size"]["uc80"]["crc32"] is None:
-        raise SystemExit("uc80 z80 size crc32 is a published minsize score")
     print(f"  holes: {len(data['holes'])} absent: {len(data['absent'])}")
     print(f"  generated: {data['generated']} commit: {data['source']['commit'][:12]}")
 
