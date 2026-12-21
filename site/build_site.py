@@ -299,6 +299,27 @@ def _source_note(snapshot, fallback):
     return f"source: published report {when}"
 
 
+def _warn_committed_age(snapshot):
+    """Warn when the committed snapshot is older than 30 days.
+
+    An empty or unparsable commit_date is skipped. This does not fail the build.
+    """
+    src = snapshot.get("source") if isinstance(snapshot, dict) else None
+    text = ""
+    if isinstance(src, dict) and src.get("commit_date"):
+        text = str(src["commit_date"])[:10]
+    if len(text) != 10:
+        return
+    from datetime import date
+    try:
+        stamped = date.fromisoformat(text)
+    except ValueError:
+        return
+    age = (date.today() - stamped).days
+    if age > 30:
+        print(f"::warning title=Optshape fallback::committed snapshot is {age} days old ({text})")
+
+
 def emit_optshape():
     """Add the optshape page after the history files are already written.
 
@@ -310,7 +331,7 @@ def emit_optshape():
     data_path = os.path.join(ROOT, "site", "optshape_data.json")
     tpl_path = os.path.join(ROOT, "site", "optshape_template.html")
     if not (os.path.isfile(data_path) and os.path.isfile(tpl_path)):
-        print("optshape snapshot not present; history site only")
+        print("::warning title=Optshape fallback::optshape snapshot not present; history site only")
         return
     with open(data_path, encoding="utf-8") as handle:
         raw = handle.read()
@@ -324,8 +345,8 @@ def emit_optshape():
     # cannot publish a page whose inlined data is a syntax error.
     text, failed = _try_published(raw)
     if failed:
-        print(f"WARNING: optshape published report fetch failed ({failed}); using committed snapshot")
-        _require_snapshot(raw)
+        print(f"::warning title=Optshape fallback::published report unavailable ({failed}); using committed snapshot")
+        _warn_committed_age(_require_snapshot(raw))
         text = _mark_fallback(raw)
     snapshot = _require_snapshot(text)
     if not text.endswith("\n"):
